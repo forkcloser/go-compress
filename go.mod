@@ -6,7 +6,7 @@ require (
 	github.com/forkcloser/go-xos v1.0.0-rc.1
 	github.com/forkcloser/go-xz/v2 v2.0.0-rc.4
 	github.com/klauspost/compress v1.20.5
-	github.com/pierrec/lz4/v4 v4.1.34
+	github.com/pierrec/lz4/v4 v4.1.35
 	golang.org/x/term v0.48.0
 )
 
