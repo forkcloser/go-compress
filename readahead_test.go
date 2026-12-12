@@ -27,7 +27,6 @@ import (
 	"strconv"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/forkcloser/go-compress"
 	"github.com/forkcloser/go-compress/internal/constants"
@@ -147,42 +146,26 @@ func (s *stalled) Close() error {
 	return nil
 }
 
-// eventually runs f and fails the test if it has not returned in time: a
-// hang is the defect these tests exist for, and a hung test says nothing.
-func eventually(t *testing.T, what string, f func()) {
-	t.Helper()
-
-	finished := make(chan struct{})
-
-	go func() {
-		defer close(finished)
-
-		f()
-	}()
-
-	select {
-	case <-finished:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("%s did not return", what)
-	}
-}
-
 // TestReadAheadClose: Close part-way returns, closes the decoder once with
 // its error, is idempotent, and every Read after it is compress.ErrClosed, blocks
 // still queued or not.
 func TestReadAheadClose(t *testing.T) {
 	t.Parallel()
 
-	decoder := &scripted{data: payload(64 * constants.MiB), step: constants.MiB, final: io.EOF, closes: errBoom}
-	reader := compress.ReadAhead(decoder)
+	data := payload(64 * constants.MiB)
 
-	buf := make([]byte, 10)
+	// In a bubble, with no clock: a Close or a Read that does not return
+	// is the bubble's deadlock, told with every goroutine's stack.
+	synctest.Test(t, func(t *testing.T) {
+		decoder := &scripted{data: data, step: constants.MiB, final: io.EOF, closes: errBoom}
+		reader := compress.ReadAhead(decoder)
 
-	if _, err := reader.Read(buf); err != nil { // started, blocks are in flight
-		t.Fatal(err)
-	}
+		buf := make([]byte, 10)
 
-	eventually(t, "Close", func() {
+		if _, err := reader.Read(buf); err != nil { // started, blocks are in flight
+			t.Fatal(err)
+		}
+
 		if err := reader.Close(); !errors.Is(err, errBoom) {
 			t.Errorf("first Close: got %v, want %v", err, errBoom)
 		}
@@ -190,13 +173,11 @@ func TestReadAheadClose(t *testing.T) {
 		if err := reader.Close(); err != nil {
 			t.Errorf("second Close: %v", err)
 		}
-	})
 
-	if decoder.closed != 1 {
-		t.Fatalf("decoder closed %d times", decoder.closed)
-	}
+		if decoder.closed != 1 {
+			t.Errorf("decoder closed %d times", decoder.closed)
+		}
 
-	eventually(t, "Read after Close", func() {
 		for range 10 {
 			if _, err := reader.Read(buf); !errors.Is(err, compress.ErrClosed) {
 				t.Errorf("got %v, want %v", err, compress.ErrClosed)
@@ -210,22 +191,25 @@ func TestReadAheadClose(t *testing.T) {
 func TestReadAheadCloseUnread(t *testing.T) {
 	t.Parallel()
 
-	decoder := &scripted{data: payload(8 * constants.MiB), step: constants.MiB, final: io.EOF}
-	reader := compress.ReadAhead(decoder)
+	data := payload(8 * constants.MiB)
 
-	eventually(t, "Close", func() {
+	// In a bubble: a Close that does not return is the bubble's deadlock.
+	synctest.Test(t, func(t *testing.T) {
+		decoder := &scripted{data: data, step: constants.MiB, final: io.EOF}
+		reader := compress.ReadAhead(decoder)
+
 		if err := reader.Close(); err != nil {
 			t.Error(err)
 		}
+
+		if decoder.closed != 1 {
+			t.Errorf("decoder closed %d times", decoder.closed)
+		}
+
+		if _, err := reader.Read(make([]byte, 1)); !errors.Is(err, compress.ErrClosed) {
+			t.Errorf("got %v, want %v", err, compress.ErrClosed)
+		}
 	})
-
-	if decoder.closed != 1 {
-		t.Fatalf("decoder closed %d times", decoder.closed)
-	}
-
-	if _, err := reader.Read(make([]byte, 1)); !errors.Is(err, compress.ErrClosed) {
-		t.Fatalf("got %v, want %v", err, compress.ErrClosed)
-	}
 }
 
 // TestReadAheadCloseWhileParked: a Read parked on a decoder whose source has
