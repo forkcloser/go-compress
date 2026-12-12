@@ -26,6 +26,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/forkcloser/go-xos"
 )
 
 // ours is what every command of this module prints in its version banner,
@@ -54,7 +56,7 @@ func Find(tb testing.TB, name, versionFlag string) string {
 		}
 
 		for _, candidate := range candidates(filepath.Join(dir, name)) {
-			if info, err := os.Stat(candidate); err != nil || info.IsDir() {
+			if info, err := xos.Stat(candidate); err != nil || info.IsDir() {
 				continue
 			}
 
