@@ -26,6 +26,7 @@ import (
 	"io"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/forkcloser/go-compress"
@@ -233,43 +234,38 @@ func TestReadAheadCloseUnread(t *testing.T) {
 func TestReadAheadCloseWhileParked(t *testing.T) {
 	t.Parallel()
 
-	decoder := &stalled{release: make(chan struct{})}
-	reader := compress.ReadAhead(decoder)
+	// In a bubble, where a goroutine is known to be parked, with no clock: a
+	// Read or a Close left parked is the bubble's deadlock.
+	synctest.Test(t, func(t *testing.T) {
+		decoder := &stalled{release: make(chan struct{})}
+		reader := compress.ReadAhead(decoder)
 
-	readErr := make(chan error, 1)
+		readErr := make(chan error, 1)
 
-	go func() {
-		_, err := reader.Read(make([]byte, 1))
-		readErr <- err
-	}()
+		go func() {
+			_, err := reader.Read(make([]byte, 1))
+			readErr <- err
+		}()
 
-	time.Sleep(50 * time.Millisecond) // the Read is parked on an empty queue
+		synctest.Wait() // the Read is parked on an empty queue
 
-	closeErr := make(chan error, 1)
+		closeErr := make(chan error, 1)
 
-	go func() { closeErr <- reader.Close() }()
+		go func() { closeErr <- reader.Close() }()
 
-	select {
-	case err := <-readErr:
-		if !errors.Is(err, compress.ErrClosed) { // released by Close, before the decoder's Read returns
-			t.Fatalf("got %v, want %v", err, compress.ErrClosed)
+		// Released by Close, before the decoder's Read returns.
+		if err := <-readErr; !errors.Is(err, compress.ErrClosed) {
+			t.Errorf("got %v, want %v", err, compress.ErrClosed)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the parked Read did not return after Close")
-	}
 
-	close(decoder.release)
+		close(decoder.release)
 
-	select {
-	case err := <-closeErr:
-		if err != nil {
-			t.Fatal(err)
+		if err := <-closeErr; err != nil {
+			t.Error(err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Close did not return after the decoder's Read did")
-	}
 
-	if decoder.closed != 1 {
-		t.Fatalf("decoder closed %d times", decoder.closed)
-	}
+		if decoder.closed != 1 {
+			t.Errorf("decoder closed %d times", decoder.closed)
+		}
+	})
 }

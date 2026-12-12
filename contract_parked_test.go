@@ -4,7 +4,7 @@ import (
 	"errors"
 	"io"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/forkcloser/go-compress"
 	"github.com/forkcloser/go-compress/internal/constants"
@@ -23,45 +23,40 @@ func TestContractCloseUnderAParkedRead(t *testing.T) {
 			t.Parallel()
 
 			whole := encoders()[name](t, payload(4*constants.MiB+1))
-			source := &stallingSource{data: whole[:len(whole)-2], release: make(chan struct{})}
 
-			reader, err := compress.Decompress(source)
-			if err != nil {
-				t.Fatal(err)
-			}
+			// In a bubble, where a goroutine is known to be parked, with no
+			// clock: a Read or a Close left parked is the bubble's deadlock.
+			synctest.Test(t, func(t *testing.T) {
+				source := &stallingSource{data: whole[:len(whole)-2], release: make(chan struct{})}
 
-			readErr := make(chan error, 1)
-
-			go func() {
-				_, err := io.Copy(io.Discard, reader) // drains what was decoded, then parks on the stall
-				readErr <- err
-			}()
-
-			time.Sleep(50 * time.Millisecond) // the Read is parked
-
-			closeErr := make(chan error, 1)
-
-			go func() { closeErr <- reader.Close() }()
-
-			select {
-			case err := <-readErr:
-				if !errors.Is(err, compress.ErrClosed) {
-					t.Fatalf("the parked Read returned %v, want ErrClosed", err)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("the parked Read did not return after Close")
-			}
-
-			close(source.release)
-
-			select {
-			case err := <-closeErr:
+				reader, err := compress.Decompress(source)
 				if err != nil {
 					t.Fatal(err)
 				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("Close did not return after the source did")
-			}
+
+				readErr := make(chan error, 1)
+
+				go func() {
+					_, err := io.Copy(io.Discard, reader) // drains what was decoded, then parks on the stall
+					readErr <- err
+				}()
+
+				synctest.Wait() // the Read is parked
+
+				closeErr := make(chan error, 1)
+
+				go func() { closeErr <- reader.Close() }()
+
+				if err := <-readErr; !errors.Is(err, compress.ErrClosed) {
+					t.Errorf("the parked Read returned %v, want ErrClosed", err)
+				}
+
+				close(source.release)
+
+				if err := <-closeErr; err != nil {
+					t.Error(err)
+				}
+			})
 		})
 	}
 }

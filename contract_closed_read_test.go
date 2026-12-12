@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/forkcloser/go-compress"
 	"github.com/forkcloser/go-compress/internal/constants"
@@ -31,48 +31,44 @@ func (s *stalledAt) ReadAt(p []byte, off int64) (int, error) {
 // TestContractReadThatCloseCutShortIsClosed: a Read parked on its input
 // when another goroutine closes the reader comes back ErrClosed, on the
 // seekable path as on the stream's, and never ErrCorrupt: the stream is
-// whole, and the caller is the one who ended it.
+// whole, and the caller is the one who ended it. Close returns once the
+// input has.
 func TestContractReadThatCloseCutShortIsClosed(t *testing.T) {
 	t.Parallel()
 
 	whole := xzBlocks(t, payload(4*constants.MiB+1), 256*constants.KiB)
-	input := &stalledAt{Reader: bytes.NewReader(whole), from: int64(len(whole) / 2), release: make(chan struct{})}
 
-	reader, err := compress.Decompress(input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// In a bubble, where a goroutine is known to be parked, with no clock: a
+	// Read or a Close that never returns is the bubble's deadlock.
+	synctest.Test(t, func(t *testing.T) {
+		input := &stalledAt{Reader: bytes.NewReader(whole), from: int64(len(whole) / 2), release: make(chan struct{})}
 
-	readErr := make(chan error, 1)
+		reader, err := compress.Decompress(input)
+		if err != nil {
+			t.Fatal(err)
+		}
 
-	go func() {
-		_, err := io.Copy(io.Discard, reader) // drains what was decoded, then parks on the input
-		readErr <- err
-	}()
+		readErr := make(chan error, 1)
 
-	time.Sleep(100 * time.Millisecond) // the Read is parked
+		go func() {
+			_, err := io.Copy(io.Discard, reader) // drains what was decoded, then parks on the input
+			readErr <- err
+		}()
 
-	closeErr := make(chan error, 1)
+		synctest.Wait() // the Read is parked
 
-	go func() { closeErr <- reader.Close() }()
+		closeErr := make(chan error, 1)
 
-	select {
-	case err := <-readErr:
-		if !errors.Is(err, compress.ErrClosed) || errors.Is(err, compress.ErrCorrupt) {
+		go func() { closeErr <- reader.Close() }()
+
+		if err := <-readErr; !errors.Is(err, compress.ErrClosed) || errors.Is(err, compress.ErrCorrupt) {
 			t.Errorf("the Read that Close cut short returned %v; want ErrClosed", err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Error("the parked Read did not return after Close")
-	}
 
-	close(input.release)
+		close(input.release)
 
-	select {
-	case err := <-closeErr:
-		if err != nil {
+		if err := <-closeErr; err != nil {
 			t.Errorf("Close: %v", err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Error("Close did not return after the input did")
-	}
+	})
 }
