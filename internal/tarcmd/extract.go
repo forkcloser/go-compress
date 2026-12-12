@@ -57,6 +57,10 @@ type dirEntry struct {
 	modTime time.Time
 }
 
+// anyDirectory is what a directory no entry describes is made with, for the
+// umask to take from.
+const anyDirectory os.FileMode = 0o777
+
 // perm is the nine permission bits of a header's mode, what an entry is
 // created with.
 func perm(header *tar.Header) os.FileMode {
@@ -230,6 +234,11 @@ func (e *extractor) absoluteName(archiveName string) (string, bool) {
 }
 
 func (e *extractor) dir(name string, header *tar.Header) error {
+	// Its parents first: MkdirAll alone would make them with its mode.
+	if err := e.parents(name); err != nil {
+		return err
+	}
+
 	if err := e.root.MkdirAll(name, perm(header)|constants.OwnerAccess); err != nil {
 		return fmt.Errorf("Cannot mkdir: %w", errReason(err))
 	}
@@ -335,14 +344,25 @@ func (e *extractor) hardlink(name string, header *tar.Header) error {
 	return nil
 }
 
+// parents makes the directories an entry lies under that are not there, as
+// any directory is made: the archive says nothing of them, so the umask
+// alone decides what they are.
+func (e *extractor) parents(name string) error {
+	if parent := path.Dir(name); parent != "." {
+		if err := e.root.MkdirAll(parent, anyDirectory); err != nil {
+			return fmt.Errorf("Cannot mkdir: %w", errReason(err))
+		}
+	}
+
+	return nil
+}
+
 // prepare makes room for a non-directory entry: its parent exists and
 // nothing but a directory stays at its name (a directory there is an
 // error, as it is for tar).
 func (e *extractor) prepare(name string) error {
-	if parent := path.Dir(name); parent != "." {
-		if err := e.root.MkdirAll(parent, constants.DirPermissions); err != nil {
-			return fmt.Errorf("Cannot mkdir: %w", errReason(err))
-		}
+	if err := e.parents(name); err != nil {
+		return err
 	}
 
 	info, err := e.root.Lstat(name)
