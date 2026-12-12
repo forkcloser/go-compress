@@ -189,6 +189,7 @@ func extract(opts *options, files []*zip.File, stdout, stderr io.Writer) int {
 		dir = "."
 	}
 
+	// #nosec G301 -- the directory extracted into is the user's to share: their umask keeps others out, or not
 	if err := os.MkdirAll(dir, constants.DirPermissions); err != nil {
 		fmt.Fprintf(stderr, "checkdir error:  cannot create %s\n", dir)
 
