@@ -9,8 +9,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-
-	"github.com/forkcloser/go-compress/internal/constants"
 )
 
 // Exit statuses, Info-ZIP's.
@@ -190,7 +188,7 @@ func extract(opts *options, files []*zip.File, stdout, stderr io.Writer) int {
 	}
 
 	// #nosec G301 -- the directory extracted into is the user's to share: their umask keeps others out, or not
-	if err := os.MkdirAll(dir, constants.DirPermissions); err != nil {
+	if err := os.MkdirAll(dir, anyDirectory); err != nil {
 		fmt.Fprintf(stderr, "checkdir error:  cannot create %s\n", dir)
 
 		return ExitError
