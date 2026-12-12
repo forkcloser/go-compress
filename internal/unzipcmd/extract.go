@@ -246,7 +246,7 @@ func (e *extractor) parents(name string) bool {
 		return true
 	}
 
-	if err := e.root.MkdirAll(parent, constants.DirPermissions); err != nil {
+	if err := e.root.MkdirAll(parent, anyDirectory); err != nil {
 		e.errorf("checkdir error:  cannot create %s: %v", e.display(parent), reason(err))
 
 		return false
