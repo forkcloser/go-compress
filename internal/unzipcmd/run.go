@@ -53,6 +53,14 @@ func Run(args []string, stdout, stderr io.Writer, version string) int {
 		return ExitOK
 	}
 
+	// Of -n and -o together -n is the one, wherever each stands: the one
+	// that loses is the one that would have replaced a file.
+	if opts.never && opts.overwrite {
+		fmt.Fprint(stderr, "caution:  both -n and -o specified; ignoring -o\n")
+
+		opts.overwrite = false
+	}
+
 	if opts.archive == "" {
 		fmt.Fprint(stderr, helpText)
 
