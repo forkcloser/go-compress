@@ -65,12 +65,10 @@ func TestContractZstdLongWindow(t *testing.T) {
 		program string
 		read    bool
 	}{
+		// The one row that reads long, and the first: such a read asks for
+		// the gigabyte its frame declares, which costs nothing while that
+		// memory was never used and is resident, all of it, once it was.
 		{long, "unzstd --long=30", true},
-		{long, "zstd -d --long=30", true},
-		{long, "zstdmt --long=30", true},
-		{long, "unzstd --long=31", true},
-		{long, "unzstd --long=30 --long=27", true},
-		{long, "unzstd --long=27 --long=30", false},
 		{long, "unzstd", false},
 		{long, "unzstd --long", false},
 		{long, "unzstd --long=29", false},
@@ -81,6 +79,11 @@ func TestContractZstdLongWindow(t *testing.T) {
 		{atLimit, "unzstd --long=10", false},
 		{over, "unzstd", false},
 		{over, "unzstd --long=28", true},
+		{over, "zstd -d --long=28", true},
+		{over, "zstdmt --long=28", true},
+		{over, "unzstd --long=31", true},
+		{over, "unzstd --long=28 --long=27", true},
+		{over, "unzstd --long=27 --long=28", false},
 	} {
 		status, out, stderr := run(t, row.archive, "-tf", "-", "--use-compress-program", row.program)
 
