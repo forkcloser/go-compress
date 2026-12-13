@@ -599,7 +599,7 @@ func (r *runner) input(name string) (os.FileInfo, bool) {
 			return nil, false
 		}
 
-		if info, err = os.Stat(name); err != nil {
+		if info, err = xos.Stat(name); err != nil {
 			r.failf("%s: %v", name, reason(err))
 
 			return nil, false
