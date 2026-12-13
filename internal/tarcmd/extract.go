@@ -364,6 +364,12 @@ func (e *extractor) symlink(name string, header *tar.Header) error {
 		return fmt.Errorf("Cannot create symlink to %q: %w", header.Linkname, errReason(err))
 	}
 
+	if !e.opts.touch {
+		if err := e.linkTime(name, header.ModTime); err != nil {
+			return fmt.Errorf("Cannot utime: %w", errReason(err))
+		}
+	}
+
 	return nil
 }
 
