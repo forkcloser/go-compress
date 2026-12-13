@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/forkcloser/go-xos"
+
+	"github.com/forkcloser/go-compress/internal/strerror"
 )
 
 // creator writes members into one archive. A member that cannot be archived
@@ -428,11 +430,11 @@ func (c *creator) reportf(format string, args ...any) {
 // errReason is the OS's reason alone: the path is already in the message.
 func errReason(err error) error {
 	if pathErr, ok := errors.AsType[*os.PathError](err); ok {
-		return pathErr.Err
+		return strerror.Of(pathErr.Err)
 	}
 
 	if linkErr, ok := errors.AsType[*os.LinkError](err); ok {
-		return linkErr.Err
+		return strerror.Of(linkErr.Err)
 	}
 
 	return err

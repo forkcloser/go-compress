@@ -717,7 +717,7 @@ func TestMemberErrors(t *testing.T) {
 	writeFile(t, filepath.Join(src, "locked"), "secret", 0o000)
 
 	status, stdout, stderr = run(t, nil, "-c", "--sort=name", "-C", src, ".")
-	if status != tarcmd.ExitError || !strings.Contains(stderr, "tar: ./locked: Cannot open: permission denied") {
+	if status != tarcmd.ExitError || !strings.Contains(stderr, "tar: ./locked: Cannot open: Permission denied\n") {
 		t.Errorf("exit %d, stderr %q", status, stderr)
 	}
 

@@ -156,7 +156,7 @@ func TestContractForceTakesTheNameNotTheFile(t *testing.T) {
 
 		// The reason is the removal's, not "already exists".
 		status, _, stderr := run(t, "xz", nil, "-kf", plain)
-		if status != filecodec.ExitError || !strings.Contains(stderr, "data.xz: permission denied") {
+		if status != filecodec.ExitError || !strings.Contains(stderr, "data.xz: Permission denied\n") {
 			t.Errorf("exit %d, stderr %q", status, stderr)
 		}
 
@@ -177,7 +177,7 @@ func TestContractForceTakesTheNameNotTheFile(t *testing.T) {
 		}
 
 		status, _, stderr := run(t, "xz", nil, "-kf", plain)
-		if status != filecodec.ExitError || !strings.Contains(stderr, "data.xz: is a directory") {
+		if status != filecodec.ExitError || !strings.Contains(stderr, "data.xz: Is a directory\n") {
 			t.Errorf("exit %d, stderr %q", status, stderr)
 		}
 

@@ -93,7 +93,7 @@ func TestContractArchiveToAFifoWaitsForItsReader(t *testing.T) {
 
 // TestContractArchiveThatMayOnlyBeWritten: an existing archive file its
 // owner may write and not read is written, as creating an archive reads
-// nothing of it. It was refused with "Cannot open: permission denied".
+// nothing of it. It was refused with "Cannot open: Permission denied".
 func TestContractArchiveThatMayOnlyBeWritten(t *testing.T) {
 	t.Parallel()
 
