@@ -8,10 +8,11 @@
 // lands outside it. Options: -q, -o, -n, -d, -l, -t, -p, -j, -x, -h. Member
 // patterns take "*" and "?", "*" matching across "/" as Info-ZIP's does.
 // Anything else is a usage error. Without -o or -n, a file that exists is
-// left alone and reported, where Info-ZIP would ask. An entry that cannot
-// be read at all, its data encrypted (there is no password to ask for) or
-// its method one there is no decompressor for, is skipped before anything
-// in its place is touched.
+// left alone and reported, where Info-ZIP would ask; with both, -n is the
+// one and -o is ignored, with Info-ZIP's caution. An entry that cannot be
+// read at all, its data encrypted (there is no password to ask for) or its
+// method one there is no decompressor for, is skipped before anything in
+// its place is touched.
 //
 // Exit status is Info-ZIP's: 0, 1 after a warning (an entry skipped), 2 when
 // an entry is damaged, 5 when one is encrypted, 9 when the archive cannot be
