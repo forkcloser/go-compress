@@ -358,13 +358,8 @@ func (c *creator) header(fsPath, archiveName string, info os.FileInfo) (*tar.Hea
 	header.AccessTime, header.ChangeTime = time.Time{}, time.Time{}
 	header.Format = c.opts.format
 
-	if c.opts.owner != nil {
-		header.Uid, header.Uname = c.opts.owner.id, c.opts.owner.name
-	}
-
-	if c.opts.group != nil {
-		header.Gid, header.Gname = c.opts.group.id, c.opts.group.name
-	}
+	c.opts.owner.force(&header.Uid, &header.Uname)
+	c.opts.group.force(&header.Gid, &header.Gname)
 
 	if c.opts.numericOwner {
 		header.Uname, header.Gname = "", ""

@@ -55,7 +55,24 @@ type member struct {
 // ownerSpec is --owner or --group: a name, an id, or both.
 type ownerSpec struct {
 	name string
-	id   int
+	id   int // ownID for a name the system has no id for
+}
+
+// ownID is the id an entry keeps: its file's own.
+const ownID = -1
+
+// force gives an entry the owner or the group asked for, when one is: the
+// name, and the id unless the entry keeps its own.
+func (o *ownerSpec) force(number *int, name *string) {
+	if o == nil {
+		return
+	}
+
+	*name = o.name
+
+	if o.id != ownID {
+		*number = o.id
+	}
 }
 
 // options is a parsed invocation.
@@ -658,8 +675,10 @@ type ids struct {
 }
 
 // parseOwner reads NAME, NAME:ID, :ID or a bare ID. A name without an id is
-// resolved through the system; an id without a name gets the name the
-// system has for it, as the owner of a file does.
+// resolved through the system, and stands with no id when the system does
+// not know it; an id without a name gets the name the system has for it,
+// as the owner of a file does. What begins with a digit is an id, and
+// anything else a name.
 func parseOwner(spec string, system ids) (*ownerSpec, error) {
 	name, id, hasID := strings.Cut(spec, ":")
 
@@ -676,13 +695,20 @@ func parseOwner(spec string, system ids) (*ownerSpec, error) {
 		return &ownerSpec{name: name, id: n}, nil
 	}
 
-	if n, err := strconv.Atoi(name); err == nil && n >= 0 {
-		return &ownerSpec{name: system.named(n), id: n}, nil
+	if name != "" && name[0] >= '0' && name[0] <= '9' {
+		n, err := strconv.Atoi(name)
+		if err == nil {
+			return &ownerSpec{name: system.named(n), id: n}, nil
+		}
+
+		if errors.Is(err, strconv.ErrRange) {
+			return nil, usage("Invalid owner or group ID: '%s'", spec)
+		}
 	}
 
 	n, err := system.lookup(name)
 	if err != nil {
-		return nil, usage("Invalid owner or group: '%s'", spec)
+		n = ownID
 	}
 
 	return &ownerSpec{name: name, id: n}, nil

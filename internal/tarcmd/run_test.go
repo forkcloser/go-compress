@@ -549,7 +549,8 @@ func TestUsage(t *testing.T) {
 		{[]string{"-cf", "a", "--strip-components=x", "y"}, "Invalid number of components"},
 		{[]string{"-cf", "a", "--format=v7", "y"}, "unknown archive format 'v7'"},
 		{[]string{"-cf", "a", "--mtime=yesterday", "y"}, "Invalid mtime"},
-		{[]string{"-cf", "a", "--owner=nosuchuser-for-sure", "y"}, "Invalid owner or group"},
+		{[]string{"-cf", "a", "--owner=99999999999999999999", "y"}, "Invalid owner or group ID"},
+		{[]string{"-cf", "a", "--group=some:x", "y"}, "Invalid owner or group ID"},
 		{[]string{"-cf", "a", "-I"}, "option requires an argument -- 'I'"},
 		{[]string{"-cf", "a", "--use-compress-program=", "y"}, "requires a program"},
 	} {
