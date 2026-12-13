@@ -24,8 +24,9 @@
 // reads it: at the universal time it carries, or, with the DOS fields alone,
 // at that wall clock in the local zone.
 //
-// Exit status is Info-ZIP's: 0, 3 for an archive that is not a zip file, 12
-// when there is nothing to do, 15 when the archive cannot be written, 16 for
-// a usage error, 18 when an input could not be read. Diagnostics go to
+// Exit status is Info-ZIP's: 0, 3 for an archive that is not a zip file, 10
+// when an update cannot create the file it is written to, 12 when there is
+// nothing to do, 15 when the archive cannot be opened or written, 16 for a
+// usage error, 18 when an input could not be read. Diagnostics go to
 // standard error in Info-ZIP's words.
 package zipcmd

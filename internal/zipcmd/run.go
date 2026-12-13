@@ -9,6 +9,7 @@ import (
 const (
 	ExitOK        = 0
 	ExitStructure = 3
+	ExitTemp      = 10
 	ExitNothing   = 12
 	ExitCreate    = 15
 	ExitUsage     = 16
