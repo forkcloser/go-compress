@@ -38,7 +38,8 @@ var (
 	ErrSource = codec.ErrSource
 
 	// ErrDestination is the writer an encoder writes to failing, with its own
-	// error in the chain. The caller that owns the writer acts on it.
+	// error in the chain, or io.ErrShortWrite when it took less than it was
+	// given and reported nothing. The caller that owns the writer acts on it.
 	ErrDestination = codec.ErrDestination
 
 	// ErrClosed is a Read or Write after Close, or a compressed reader whose
