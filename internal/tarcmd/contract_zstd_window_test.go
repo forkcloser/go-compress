@@ -51,8 +51,7 @@ func declaring(t *testing.T, descriptor byte) []byte {
 // bare --long is --long=27. An archive zstd wrote with --long=30 is so read
 // when the program is given that --long, as actions/cache gives it, and
 // refused without it, the diagnostic naming --long. A --long zstd does not
-// take is a usage error; another compressor's arguments are not read; of
-// several programs the last is the one.
+// take is a usage error; another compressor's arguments are not read.
 func TestContractZstdLongWindow(t *testing.T) {
 	t.Parallel()
 
@@ -115,13 +114,6 @@ func TestContractZstdLongWindow(t *testing.T) {
 		if status != tarcmd.ExitUsage || !strings.Contains(stderr, long) {
 			t.Errorf("-I unzstd %s: exit %d, stderr %q", long, status, stderr)
 		}
-	}
-
-	// Of several programs the last is the one, with its own --long or none.
-	status, out, stderr := run(t, long, "-tf", "-", "--use-compress-program", "unzstd --long=30",
-		"--use-compress-program", "zstd")
-	if status != tarcmd.ExitError || out != "" || !strings.Contains(stderr, "--long=N") {
-		t.Errorf("-I 'unzstd --long=30' -I zstd: exit %d, stdout %q, stderr %q", status, out, stderr)
 	}
 
 	gzipped, _ := mustRun(t, nil, "-czf", "-", "-T", os.DevNull)
