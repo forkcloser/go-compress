@@ -205,6 +205,7 @@ func create(opts *options, stdin io.Reader, stdout *lines, stderr io.Writer) (fa
 
 	archiver := &creator{
 		opts: opts, writer: tar.NewWriter(compressor), stdin: stdin, verbose: verbose, stderr: stderr,
+		lines:   longLines{out: verbose}, // the owners as the entry has them: no names under --numeric-owner
 		archive: regular(out),
 	}
 
@@ -300,7 +301,10 @@ func extract(opts *options, stdin io.Reader, stdout, stderr io.Writer) (bool, er
 
 	defer func() { _ = root.Close() }() // a directory handle: a close error carries nothing
 
-	unpacker := &extractor{opts: opts, members: members, root: root, base: base, stdout: stdout, stderr: stderr}
+	unpacker := &extractor{
+		opts: opts, members: members, root: root, base: base, stdout: stdout, stderr: stderr,
+		lines: longLines{out: stdout, numeric: opts.numericOwner},
+	}
 
 	if err := unpacker.extract(tar.NewReader(reader)); err != nil {
 		return unpacker.failed, err

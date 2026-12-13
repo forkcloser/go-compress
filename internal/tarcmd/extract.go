@@ -48,6 +48,7 @@ type extractor struct {
 	in, found string
 	stdout    io.Writer
 	stderr    io.Writer
+	lines     longLines // what a second -v prints on stdout
 
 	// dirs are the directories extracted, in order, for the modes and
 	// times set once their content is in place.
@@ -125,7 +126,10 @@ func (e *extractor) entry(reader *tar.Reader, header *tar.Header) error {
 		return nil
 	}
 
-	if e.opts.verbose {
+	switch {
+	case e.opts.verbosity > 1:
+		e.lines.print(header)
+	case e.opts.verbosity == 1:
 		fmt.Fprintln(e.stdout, header.Name)
 	}
 

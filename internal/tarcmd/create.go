@@ -24,6 +24,7 @@ type creator struct {
 	writer  *tar.Writer
 	stdin   io.Reader // where -T - reads names
 	verbose io.Writer // where -v prints names: stdout, or stderr when the archive is stdout
+	lines   longLines // what a second -v prints there
 	stderr  io.Writer
 	archive os.FileInfo // the file the archive is written to, nil when it is not a regular file
 
@@ -243,13 +244,19 @@ func (c *creator) write(given string, header *tar.Header, content *os.File, info
 		return nil
 	}
 
-	if c.opts.verbose {
+	if c.opts.verbosity > 0 {
 		shown := given
 		if info.IsDir() {
 			shown = slashed(given)
 		}
 
-		fmt.Fprintln(c.verbose, shown)
+		if c.opts.verbosity > 1 {
+			line := *header
+			line.Name = shown
+			c.lines.print(&line)
+		} else {
+			fmt.Fprintln(c.verbose, shown)
+		}
 	}
 
 	if content == nil {

@@ -62,7 +62,7 @@ type ownerSpec struct {
 type options struct {
 	mode            mode
 	archive         string // "" when not given, "-" for standard input or output
-	verbose         bool
+	verbosity       int    // how many -v: names at one, the long form of -tv from two
 	compression     compression
 	chosen          string // the program GNU tar knows the compression option by, "" before any
 	autoCompress    bool
@@ -201,7 +201,7 @@ func (o *options) short(letter rune) error {
 	case 't':
 		return o.setMode(modeList)
 	case 'v':
-		o.verbose = true
+		o.verbosity++
 	case 'z':
 		return o.choose("gzip", compressGzip)
 	case 'J':
@@ -331,7 +331,7 @@ func longFlags() map[string]func(*options) error {
 		"extract":              func(opts *options) error { return opts.setMode(modeExtract) },
 		"get":                  func(opts *options) error { return opts.setMode(modeExtract) },
 		"list":                 func(opts *options) error { return opts.setMode(modeList) },
-		"verbose":              setFlag(func(opts *options) { opts.verbose = true }),
+		"verbose":              setFlag(func(opts *options) { opts.verbosity++ }),
 		"gzip":                 func(opts *options) error { return opts.choose("gzip", compressGzip) },
 		"gunzip":               func(opts *options) error { return opts.choose("gzip", compressGzip) },
 		"ungzip":               func(opts *options) error { return opts.choose("gzip", compressGzip) },
