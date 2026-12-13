@@ -90,28 +90,28 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, version strin
 		return ExitUsage
 	}
 
-	if opts.help {
-		fmt.Fprint(stdout, helpText)
+	var (
+		failed, changed bool
+		told            = &lines{to: stdout}
+	)
 
-		return ExitOK
+	switch {
+	case opts.help:
+		fmt.Fprint(told, helpText)
+	case opts.version:
+		fmt.Fprintf(told, "tar (forkcloser/go-compress) %s\n", version)
+	case opts.mode == modeCreate:
+		failed, changed, err = create(opts, stdin, told, stderr)
+	case opts.mode == modeExtract:
+		failed, err = extract(opts, stdin, told, stderr)
+	case opts.mode == modeList:
+		failed, err = list(opts, stdin, told, stderr)
 	}
 
-	if opts.version {
-		fmt.Fprintf(stdout, "tar (forkcloser/go-compress) %s\n", version)
+	if told.err != nil {
+		fmt.Fprintf(stderr, "tar: standard output: Cannot write: %v\n", errReason(told.err))
 
-		return ExitOK
-	}
-
-	var failed, changed bool
-
-	switch opts.mode {
-	case modeCreate:
-		failed, changed, err = create(opts, stdin, stdout, stderr)
-	case modeExtract:
-		failed, err = extract(opts, stdin, stdout, stderr)
-	case modeList:
-		failed, err = list(opts, stdin, stdout, stderr)
-	case modeNone:
+		failed = true
 	}
 
 	if err != nil {
@@ -133,6 +133,27 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, version strin
 	return ExitOK
 }
 
+// lines is the standard output as tar's user reads it: a listing, -v's
+// names, the help. It keeps the first failure for Run to report, which the
+// many places that write a line do not each look at; nothing is written
+// after it.
+type lines struct {
+	to  io.Writer
+	err error
+}
+
+func (l *lines) Write(data []byte) (int, error) {
+	if l.err != nil {
+		return 0, l.err
+	}
+
+	var n int
+
+	n, l.err = l.to.Write(data)
+
+	return n, l.err
+}
+
 // createWrap is the compression a created archive gets: the option's, or the
 // name's under -a, or none.
 func createWrap(opts *options) compression {
@@ -152,8 +173,10 @@ const archivePermissions = 0o666
 
 // create writes the archive to the -f file, or to stdout. Its results are
 // whether a member failed and whether one changed as it was read.
-func create(opts *options, stdin io.Reader, stdout, stderr io.Writer) (failed, changed bool, err error) {
-	out, verbose := stdout, stderr // on stdout, the archive; the names go where they do not corrupt it
+func create(opts *options, stdin io.Reader, stdout *lines, stderr io.Writer) (failed, changed bool, err error) {
+	// On stdout, the archive, whose writer reports its own failure; the
+	// names go where they do not corrupt it.
+	out, verbose := stdout.to, stderr
 
 	var file *os.File
 
