@@ -20,12 +20,13 @@ const (
 	// linkTargetCap bounds a symbolic link's target read from the archive.
 	linkTargetCap = 64 * 1024
 
-	// The extra-field ids that carry a time: extended timestamp, NTFS, and
-	// Info-ZIP's old unix field. An entry without one has only the DOS wall
-	// clock, which Info-ZIP reads as local time.
+	// The extra-field ids that carry a time: extended timestamp, NTFS,
+	// Info-ZIP's old unix field and PKWARE's. An entry without one has only
+	// the DOS wall clock, which Info-ZIP reads as local time.
 	extTimeExtraID = 0x5455
 	ntfsExtraID    = 0x000a
 	unixExtraID    = 0x5855
+	pkwareUnixID   = 0x000d
 
 	// encryptedFlag is the general-purpose bit of an entry whose data is
 	// encrypted.
@@ -460,7 +461,7 @@ func hasExtendedTime(extra []byte) bool {
 		tag := binary.LittleEndian.Uint16(extra)
 		size := int(binary.LittleEndian.Uint16(extra[2:]))
 
-		if tag == extTimeExtraID || tag == ntfsExtraID || tag == unixExtraID {
+		if tag == extTimeExtraID || tag == ntfsExtraID || tag == unixExtraID || tag == pkwareUnixID {
 			return true
 		}
 
