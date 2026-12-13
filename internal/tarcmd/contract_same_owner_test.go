@@ -22,7 +22,7 @@ func TestContractSameOwnerIsRefused(t *testing.T) {
 		Name: "theirs.txt", Typeflag: tar.TypeReg, Mode: 0o644, Uid: 0, Gid: 0, Uname: "root", Gname: "wheel",
 	})
 
-	for _, option := range []string{"--same-owner", "--same-o"} {
+	for _, option := range []string{"--same-owner", "--same-ow"} {
 		dir := t.TempDir()
 
 		status, _, stderr := run(t, archive, "-xf", "-", "-C", dir, option)

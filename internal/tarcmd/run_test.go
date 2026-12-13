@@ -538,8 +538,8 @@ func TestUsage(t *testing.T) {
 	}{
 		{[]string{"-cf", "a.tar", "--bogus"}, "unrecognized option '--bogus'"},
 		{[]string{"-cf", "a.tar", "--strp", "y"}, "unrecognized option '--strp'"},
-		{[]string{"-cf", "a.tar", "--ver", "y"}, "option '--ver' is ambiguous; possibilities: '--verbose' '--version'"},
-		{[]string{"-cf", "a.tar", "--same", "y"}, "option '--same' is ambiguous; possibilities: '--same-owner' '--same-permissions'"},
+		{[]string{"-cf", "a.tar", "--ver", "y"}, "option '--ver' is ambiguous; possibilities: '--verbatim-files-from' '--verbose' '--verify' '--version'"},
+		{[]string{"-cf", "a.tar", "--same", "y"}, "option '--same' is ambiguous; possibilities: '--same-order' '--same-owner' '--same-permissions'"},
 		{[]string{"-cf", "a.tar", "--=x", "y"}, "unrecognized option '--=x'"},
 		{[]string{"-q"}, "invalid option -- 'q'"},
 		{[]string{"-cf"}, "option requires an argument -- 'f'"},
@@ -1187,8 +1187,8 @@ func TestCompressProgram(t *testing.T) {
 }
 
 // TestLongOptionAbbreviation: a long option may be given as any unambiguous
-// prefix of its name, as getopt_long takes it for GNU tar and as bsdtar
-// takes it, with or without its value after '='; a whole name wins over
+// prefix of its name, as getopt_long takes it for GNU tar, with or without
+// its value after '='; a whole name wins over
 // the options it is a prefix of, which is --file against --files-from, the
 // one such pair in the tables, each taken as itself. farcloser/tarmac's
 // init piped a tarball into "tar xz --strip 1" and was refused.
@@ -1199,7 +1199,7 @@ func TestLongOptionAbbreviation(t *testing.T) {
 	list := filepath.Join(t.TempDir(), "list")
 	writeFile(t, list, "sub\n", 0o644)
 
-	stdout, _ := mustRun(t, nil, "--cre", "--file", "-", "--dir", src, "--verb", "--xz", "--files-from", list)
+	stdout, _ := mustRun(t, nil, "--cre", "--file", "-", "--dir", src, "--verbo", "--xz", "--files-from", list)
 	if !strings.HasPrefix(stdout, "\xfd7zXZ") {
 		t.Fatalf("--xz archive starts %q", stdout[:min(6, len(stdout))])
 	}
