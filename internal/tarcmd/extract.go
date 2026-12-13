@@ -605,9 +605,15 @@ func (e *extractor) prepare(name string) error {
 }
 
 // finishDirs applies the directories' modes and times (unless -m), deepest
-// first, so a parent's time is not moved by its children.
+// first whatever the order of their entries: a directory that has its mode
+// may no longer let what is under it be reached, and its time is not to be
+// moved by its children.
 func (e *extractor) finishDirs() {
-	for _, dir := range slices.Backward(e.dirs) {
+	slices.SortStableFunc(e.dirs, func(one, other dirEntry) int {
+		return strings.Count(other.name, "/") - strings.Count(one.name, "/")
+	})
+
+	for _, dir := range e.dirs {
 		e.setMode(dir)
 
 		if !e.opts.touch {
