@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"errors"
 	"fmt"
+	"os"
 	"os/user"
 	"path/filepath"
 	"strconv"
@@ -530,11 +531,29 @@ func (o *options) setMode(m mode) error {
 
 // changeDir applies a -C: relative to the previous one, as a chdir would be.
 func (o *options) changeDir(dir string) {
-	if filepath.IsAbs(dir) {
+	switch {
+	case dir == "":
+	case o.dir == "." || filepath.IsAbs(dir):
 		o.dir = dir
-	} else {
-		o.dir = filepath.Join(o.dir, dir)
+	default:
+		o.dir = under(o.dir, dir)
 	}
+}
+
+// under is name under dir, as the system finds it from there. Not
+// filepath.Join: it shortens "link/.." away, and the parent of a symbolic
+// link's target is not the directory the link is in.
+func under(dir, name string) string {
+	if dir == "" || os.IsPathSeparator(dir[len(dir)-1]) {
+		return dir + name
+	}
+
+	// A drive alone names its current directory: "C:name", not "C:\name".
+	if strings.HasSuffix(dir, ":") && filepath.VolumeName(dir) == dir {
+		return dir + name
+	}
+
+	return dir + string(filepath.Separator) + name
 }
 
 func (o *options) addMember(name string) {

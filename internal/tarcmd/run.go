@@ -283,7 +283,13 @@ func extractionRoot(opts *options) (rootDir, base string, err error) {
 		return opts.dir, "", nil
 	}
 
-	base, err = filepath.Abs(opts.dir)
+	// The directory the system finds, not the one the name spells: the
+	// names are resolved against it by their spelling.
+	base, err = filepath.EvalSymlinks(opts.dir)
+	if err == nil {
+		base, err = filepath.Abs(base)
+	}
+
 	if err != nil {
 		return "", "", fmt.Errorf("%s: Cannot open: %w", opts.dir, errReason(err))
 	}

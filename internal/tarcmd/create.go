@@ -93,7 +93,7 @@ func (c *creator) add(dir, name string) error {
 	// An absolute member is where it says, whatever -C is in force.
 	fsPath := name
 	if dir != "." && !filepath.IsAbs(name) {
-		fsPath = filepath.Join(dir, name)
+		fsPath = under(dir, name)
 	}
 
 	info, err := os.Lstat(fsPath)
@@ -225,7 +225,7 @@ func (c *creator) addChildren(fsPath, archiveName string) error {
 	}
 
 	for _, entry := range entries {
-		childPath := filepath.Join(fsPath, entry.Name())
+		childPath := under(fsPath, entry.Name())
 		// Not path.Join: it would clean "./sub" to "sub", and the names are
 		// kept as the member was given.
 		childName := archiveName + "/" + entry.Name()
