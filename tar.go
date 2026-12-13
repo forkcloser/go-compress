@@ -32,9 +32,11 @@ import (
 
 // Tar returns a reader that yields a tar archive of fsys, as archive/tar's
 // Writer.AddFS writes the tree: every directory, regular file and symlink,
-// in walk order, with names relative to the root of fsys. A file of any
-// other kind fails the archive, as AddFS refuses it; a caller with such
-// files in the tree passes a filtered fs.FS. A failure to read the tree is
+// in walk order, with names relative to the root of fsys. A symlink is
+// read through fs.ReadLinkFS, which os.DirFS and an os.Root's FS are: in a
+// tree that is not one, it fails the archive. So does a file of any other
+// kind, as AddFS refuses it; a caller with such files in the tree passes a
+// filtered fs.FS. A failure to read the tree is
 // ErrSource; a Read after Close is ErrClosed. The caller must close the
 // returned ReadCloser.
 func Tar(fsys fs.FS) io.ReadCloser {

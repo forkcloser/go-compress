@@ -154,14 +154,19 @@ func (c *compressed) Close() error {
 //
 // An input that is both an io.ReaderAt and an io.Seeker (an *os.File, a
 // *bytes.Reader, an *io.SectionReader) is decoded from its current offset to
-// its end, and a format registered with a seekable decoder (xz, whose block
-// index sits at the end) decodes it in parallel, the way io.Copy takes a
-// faster path when the operands offer one. The input's offset is left where
-// it was; its bytes are read at offsets, never through Read. An input that
-// reports more bytes than it has is decoded as the stream it holds; one that
-// reports fewer is that stream cut short, ErrCorrupt. One that reports too
-// few to hold a format's magic is not taken for seekable: it is read as a
-// stream, through Read, and decoded as what it holds.
+// its end. When its format was registered with a seekable decoder (xz,
+// whose block index sits at the end), it is decoded in parallel, the way
+// io.Copy takes a faster path when the operands offer one: its offset is
+// left where it was, and its bytes are read at offsets, never through Read;
+// if it reports more bytes than it has, it is decoded as the stream it
+// holds, and if fewer, it is that stream cut short, ErrCorrupt. An input of
+// any other format, and one that reports too few bytes to hold a format's
+// magic, is read as a stream, through Read, its offset moving with what is
+// read, and decoded as what it holds.
+//
+// Decompress finds the end of such an input by moving its offset there and
+// back: until Decompress returns, nothing else may read the input through
+// its offset or move it, another Decompress included.
 func Decompress(reader io.Reader) (io.ReadCloser, error) {
 	formatsMu.RLock()
 
