@@ -24,8 +24,8 @@ import "github.com/forkcloser/go-compress/internal/codec"
 // specifics in the chain; a caller compares with errors.Is.
 var (
 	// ErrUnknownFormat is returned by Decompress when the stream's leading
-	// bytes are no registered format's magic, or when no format is
-	// registered at all. The input is not for this package.
+	// bytes are no registered format's magic. The input is not for this
+	// package.
 	ErrUnknownFormat = codec.ErrUnknownFormat
 
 	// ErrCorrupt is a stream that is not a valid encoding of its format: a

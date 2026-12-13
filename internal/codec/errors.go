@@ -26,7 +26,7 @@ import "errors"
 // writer here returns wraps one of them, with the cause in the chain.
 var (
 	// ErrUnknownFormat: a stream whose leading bytes are no registered
-	// format's magic, or no format registered at all.
+	// format's magic.
 	ErrUnknownFormat = errors.New("unrecognized compression format")
 
 	// ErrCorrupt: a stream that is not a valid encoding of its format, or cut

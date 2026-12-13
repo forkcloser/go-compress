@@ -170,10 +170,6 @@ func Decompress(reader io.Reader) (io.ReadCloser, error) {
 
 	formatsMu.RUnlock()
 
-	if peek == 0 {
-		return nil, fmt.Errorf("%w: no decompression format registered", ErrUnknownFormat)
-	}
-
 	ext, ok, err := seekable(reader)
 	if err != nil {
 		return nil, err
