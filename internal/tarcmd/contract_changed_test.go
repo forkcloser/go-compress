@@ -19,14 +19,18 @@ import (
 	"github.com/forkcloser/go-compress/internal/tarcmd"
 )
 
+// bigSize is the size of the large file.
+const bigSize = 4 << 20
+
 // changes are what can happen to a tree while it is archived: to the large
 // file whose content is coming out, or to the directory around it.
 func changes() map[string]func(dir string) error {
 	big := func(dir string) string { return filepath.Join(dir, "big") }
 
 	return map[string]func(dir string) error{
-		"left alone":      func(string) error { return nil },
-		"the file shrank": func(dir string) error { return os.Truncate(big(dir), 10) },
+		"left alone":           func(string) error { return nil },
+		"the file shrank":      func(dir string) error { return os.Truncate(big(dir), 10) },
+		"the file lost a byte": func(dir string) error { return os.Truncate(big(dir), bigSize-1) },
 		"the file grew": func(dir string) error {
 			f, err := os.OpenFile(big(dir), os.O_APPEND|os.O_WRONLY, 0)
 			if err != nil {
@@ -66,7 +70,7 @@ func changing(t *testing.T) string {
 
 	writeFile(t, filepath.Join(dir, "a"), "a", 0o644)
 
-	if err := os.WriteFile(filepath.Join(dir, "big"), make([]byte, 4<<20), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "big"), make([]byte, bigSize), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -187,6 +191,7 @@ func TestContractChangedAsRead(t *testing.T) {
 	for name, want := range map[string]string{
 		"left alone":           "",
 		"the file shrank":      "tar: tree/big: File shrank by N bytes; padding with zeros\n",
+		"the file lost a byte": "tar: tree/big: File shrank by N byte; padding with zeros\n",
 		"the file grew":        "tar: tree/big: file changed as we read it\n",
 		"the file was touched": "tar: tree/big: file changed as we read it\n",
 		"a name came":          "tar: tree: file changed as we read it\n",

@@ -432,7 +432,7 @@ func (c *creator) copyContent(given string, f *os.File, header *tar.Header, info
 	copied, err := io.CopyN(c.writer, from, header.Size)
 	if from.err != nil {
 		c.reportf("%s: Read error at byte %d, while reading %s: %v",
-			given, copied, plural(from.asked, "byte"), errReason(from.err))
+			given, copied, plural(int64(from.asked), "byte"), errReason(from.err))
 
 		return c.pad(header.Size - copied)
 	}
@@ -446,7 +446,7 @@ func (c *creator) copyContent(given string, f *os.File, header *tar.Header, info
 			return err
 		}
 
-		c.changedf("%s: File shrank by %d bytes; padding with zeros", given, missing)
+		c.changedf("%s: File shrank by %s; padding with zeros", given, plural(missing, "byte"))
 
 		return nil
 	}
@@ -476,12 +476,12 @@ func (s *source) Read(p []byte) (int, error) {
 }
 
 // plural is a count and what it counts, as GNU tar words it in English.
-func plural(count int, unit string) string {
+func plural(count int64, unit string) string {
 	if count == 1 {
 		return "1 " + unit
 	}
 
-	return strconv.Itoa(count) + " " + unit + "s"
+	return strconv.FormatInt(count, 10) + " " + unit + "s"
 }
 
 // pad fills an entry with zeros to the size its header states.
