@@ -101,9 +101,10 @@ func (c *creator) add(dir, name string) error {
 		return nil
 	}
 
-	// An absolute member is where it says, whatever -C is in force.
+	// An absolute member is where it says, whatever -C is in force, and an
+	// empty one is nowhere: joined, it would be -C's directory itself.
 	fsPath := name
-	if dir != "." && !filepath.IsAbs(name) {
+	if dir != "." && name != "" && !filepath.IsAbs(name) {
 		fsPath = under(dir, name)
 	}
 

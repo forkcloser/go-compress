@@ -230,7 +230,7 @@ func (o *options) shortWithValue(letter rune, value string) error {
 	case 'f':
 		o.archive = value
 	case 'C':
-		o.changeDir(value)
+		return o.changeDir(value)
 	case 'T':
 		o.members = append(o.members, member{dir: o.dir, list: value})
 	case 'I':
@@ -355,7 +355,7 @@ func longFlags() map[string]func(*options) error {
 func longWithValue() map[string]func(*options, string) error {
 	return map[string]func(*options, string) error{
 		"file":                 func(opts *options, value string) error { opts.archive = value; return nil },
-		"directory":            func(opts *options, value string) error { opts.changeDir(value); return nil },
+		"directory":            (*options).changeDir,
 		"files-from":           (*options).addList,
 		"strip-components":     (*options).setStripComponents,
 		"format":               (*options).setFormat,
@@ -535,14 +535,19 @@ func (o *options) setMode(m mode) error {
 }
 
 // changeDir applies a -C: relative to the previous one, as a chdir would be.
-func (o *options) changeDir(dir string) {
+// An empty name is no directory: taken for the one before it, an unset
+// variable would extract where the command was run.
+func (o *options) changeDir(dir string) error {
 	switch {
 	case dir == "":
+		return usage("option -C requires a directory: its argument is empty")
 	case o.dir == "." || filepath.IsAbs(dir):
 		o.dir = dir
 	default:
 		o.dir = under(o.dir, dir)
 	}
+
+	return nil
 }
 
 // under is name under dir, as the system finds it from there. Not
