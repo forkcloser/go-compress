@@ -82,6 +82,16 @@ func Run(args []string, stdout, stderr io.Writer, version string) int {
 		return ExitUsage
 	}
 
+	// Said before the archive is looked for, as Info-ZIP says it.
+	if opts.exdir != "" && (opts.list || opts.test || opts.pipe) {
+		fmt.Fprint(stderr, "caution:  not extracting; -d ignored\n")
+	}
+
+	return work(opts, stdout, stderr)
+}
+
+// work is the run on the archive, the command line settled.
+func work(opts *options, stdout, stderr io.Writer) int {
 	name, reader, status := open(opts.archive, stdout, stderr, opts.quiet || opts.pipe)
 	if reader == nil {
 		return status
