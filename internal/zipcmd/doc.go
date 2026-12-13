@@ -4,7 +4,11 @@
 //
 // zip [-options] archive [input ...]: each input is stored under its path
 // with the leading "./" and "/" removed, a directory as its own entry and,
-// with -r, everything under it. An input named more than once is stored
+// with -r, everything under it. A ".." in a path is stored as it is given,
+// as Info-ZIP stores it: where it leads is the system's to say. After a
+// symbolic link that is the parent of what the link leads to, and on
+// Windows, which takes a ".." out of a path before it reads a link, the
+// directory the link is in. An input named more than once is stored
 // once; two paths that map to one name are a usage error. An archive that
 // exists is updated: an input replaces the entry of its name, or leaves it
 // as it is when the input cannot be read; the rest are kept, and so are the

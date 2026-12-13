@@ -293,8 +293,7 @@ func TestStripExtra(t *testing.T) {
 }
 
 // TestNames: the leading "./" and "/" go, -j keeps the base name and skips
-// directories, -D skips directory entries, a name repeated is refused, and
-// a name with ".." is not stored.
+// directories, -D skips directory entries, and a name repeated is refused.
 func TestNames(t *testing.T) {
 	dir, _ := tree(t)
 
@@ -322,11 +321,6 @@ func TestNames(t *testing.T) {
 	status, _, stderr := run(t, "", "-qj", "dup.zip", "d/a.txt", "e/a.txt")
 	if status != zipcmd.ExitUsage || !strings.Contains(stderr, "cannot repeat names in zip file") {
 		t.Errorf("repeated: exit %d, stderr %q", status, stderr)
-	}
-
-	status, _, stderr = run(t, "", "-q", "up.zip", "../"+filepath.Base(dir)+"/d/a.txt")
-	if status != zipcmd.ExitNothing || !strings.Contains(stderr, "name not matched") {
-		t.Errorf("..: exit %d, stderr %q", status, stderr)
 	}
 
 	mustRun(t, "", "-q", "noext", "d/a.txt")
