@@ -106,6 +106,40 @@ func TestContractStripComponentsCountsDot(t *testing.T) {
 	}
 }
 
+// rooted is archives whose names start from the root, by the number of
+// components to strip from them that leaves "f", and "h" its hard link.
+func rooted(t *testing.T) map[string][]byte {
+	t.Helper()
+
+	return map[string][]byte{
+		"1": crafted(t,
+			&tar.Header{Typeflag: tar.TypeReg, Name: "/top/f", Mode: 0o644},
+			&tar.Header{Typeflag: tar.TypeLink, Name: "/top/h", Linkname: "/top/f", Mode: 0o644},
+		),
+		"2": crafted(t,
+			&tar.Header{Typeflag: tar.TypeReg, Name: "//top/./f", Mode: 0o644},
+			&tar.Header{Typeflag: tar.TypeLink, Name: "/top/sub/h", Linkname: "/top/sub/f", Mode: 0o644},
+		),
+	}
+}
+
+// TestContractStripComponentsLeavesARelativeName: under -P a name from the
+// root is extracted from the root, but what --strip-components leaves of
+// one is no such name. It is extracted under -C's directory, and a hard
+// link's target is found there.
+func TestContractStripComponentsLeavesARelativeName(t *testing.T) {
+	t.Parallel()
+
+	for strip, archive := range rooted(t) {
+		dir := t.TempDir()
+
+		_, stderr := mustRun(t, archive, "-xPf", "-", "--strip-components", strip, "-C", dir)
+		if got := under(t, dir); !slices.Equal(got, []string{"f", "h"}) || stderr != "" {
+			t.Errorf("%s components: left %q, %q; want f and h", strip, got, stderr)
+		}
+	}
+}
+
 // TestContractInteropStripComponents: GNU tar leaves the same names of the
 // same archive, and names the same entries, for each number of components.
 func TestContractInteropStripComponents(t *testing.T) {
@@ -132,6 +166,15 @@ func TestContractInteropStripComponents(t *testing.T) {
 			if stdout != gnu {
 				t.Errorf("%s, %s components: named %q; GNU tar's %q", flags, strip, stdout, gnu)
 			}
+		}
+	}
+
+	for strip, archive := range rooted(t) {
+		dir := t.TempDir()
+
+		status, _, stderr := gnuWith(t, system, string(archive), "-xPf", "-", "--strip-components", strip, "-C", dir)
+		if got := under(t, dir); status != 0 || !slices.Equal(got, []string{"f", "h"}) {
+			t.Errorf("GNU tar -P, %s components: exit %d, left %q, %q", strip, status, got, stderr)
 		}
 	}
 }
