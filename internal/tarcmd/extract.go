@@ -29,6 +29,7 @@ var (
 	errUnsupportedType = errors.New("Cannot mknod: entry type is not supported")
 	errLinkTarget      = errors.New("Cannot hard link: target not extracted")
 	errAboveRoot       = errors.New("Member name resolves above the file system root")
+	errOtherVolume     = errors.New("Member name is on another volume")
 )
 
 // extractor writes an archive's entries under one directory, through an
@@ -38,10 +39,14 @@ type extractor struct {
 	members *selection
 	// root is -C's directory, or under -P the file system root of -C's
 	// volume, with base -C's absolute path: -P names are where they say.
-	root   *os.Root
-	base   string
-	stdout io.Writer
-	stderr io.Writer
+	root *os.Root
+	base string
+	// in is the directory the last -P name was in, as it was spelled, and
+	// found the one the system finds for it: forgotten when a link is
+	// made, which may be on that spelling's way.
+	in, found string
+	stdout    io.Writer
+	stderr    io.Writer
 
 	// dirs are the directories extracted, in order, for the modes and
 	// times set once their content is in place.
@@ -104,7 +109,7 @@ func (e *extractor) entry(reader *tar.Reader, header *tar.Header) {
 		return
 	}
 
-	name, ok := e.memberName(header.Name)
+	name, ok := e.memberName(header.Name, header.Typeflag == tar.TypeDir)
 	if !ok {
 		return
 	}
@@ -125,9 +130,10 @@ func (e *extractor) entry(reader *tar.Reader, header *tar.Header) {
 	case tar.TypeReg, tar.TypeGNUSparse:
 		err = e.file(reader, name, header)
 	case tar.TypeSymlink:
-		err = e.symlink(name, header)
+		err, e.in = e.symlink(name, header), ""
 	case tar.TypeLink:
-		err = e.hardlink(name, header)
+		// It may be one more name for a symbolic link.
+		err, e.in = e.hardlink(name, header), ""
 	default:
 		err = fmt.Errorf("%w: %q", errUnsupportedType, header.Typeflag)
 	}
@@ -142,9 +148,9 @@ func (e *extractor) entry(reader *tar.Reader, header *tar.Header) {
 // --strip-components elements dropped (an entry with no more is skipped),
 // and no ".." element (such an entry is refused). The second result is
 // false for an entry to skip.
-func (e *extractor) memberName(archiveName string) (string, bool) {
+func (e *extractor) memberName(archiveName string, isDir bool) (string, bool) {
 	if e.opts.absoluteNames {
-		return e.absoluteName(archiveName)
+		return e.absoluteName(archiveName, isDir)
 	}
 
 	name := archiveName
@@ -182,37 +188,28 @@ func (e *extractor) memberName(archiveName string) (string, bool) {
 }
 
 // absoluteName is memberName under -P: GNU tar's --absolute-names, which
-// keeps a leading slash and "..". An absolute name is that path; a relative
-// one is under -C's directory, ".." resolved against it. The result is the
-// path under the file system root e.root is opened at. --strip-components
-// drops leading elements first, ".." counting as one.
-func (e *extractor) absoluteName(archiveName string) (string, bool) {
-	native := filepath.FromSlash(archiveName)
-	volume := filepath.VolumeName(native)
-	absolute := filepath.IsAbs(native) || strings.HasPrefix(archiveName, "/")
-
-	var elements []string
-
-	for element := range strings.SplitSeq(filepath.ToSlash(native[len(volume):]), "/") {
-		if element != "" && element != "." {
-			elements = append(elements, element)
-		}
-	}
-
-	if len(elements) < e.opts.stripComponents {
+// keeps a leading slash and "..". It is the path the system finds for the
+// name's elements from where it starts: see find. A directory's own name is
+// followed too, where it is a link to one. The result is the path under
+// the file system root e.root is opened at.
+func (e *extractor) absoluteName(archiveName string, isDir bool) (string, bool) {
+	full, elements, ok := e.origin(archiveName)
+	if !ok {
 		return "", false
 	}
 
-	rest := filepath.FromSlash(path.Join(elements[e.opts.stripComponents:]...))
-
-	full := filepath.Join(e.base, rest)
-
-	if absolute {
-		if volume == "" {
-			volume = filepath.VolumeName(e.base)
+	if last := len(elements) - 1; last >= 0 {
+		// An archive's entries come directory by directory.
+		if in := full + "\x00" + strings.Join(elements[:last], "/"); in != e.in {
+			e.in, e.found = in, find(full, elements[:last])
 		}
 
-		full = filepath.Join(volume+string(filepath.Separator), rest)
+		// The entry's own name is not followed: it is replaced, but for a
+		// directory, which is the one a link there leads to.
+		full = filepath.Join(e.found, elements[last])
+		if isDir {
+			full = find(e.found, elements[last:])
+		}
 	}
 
 	name, err := filepath.Rel(filepath.VolumeName(full)+string(filepath.Separator), full)
@@ -227,6 +224,162 @@ func (e *extractor) absoluteName(archiveName string) (string, bool) {
 	}
 
 	return filepath.ToSlash(name), true
+}
+
+// origin is where a -P name starts, the root for an absolute one and -C's
+// directory for any other, and its elements from there: the first
+// --strip-components are dropped, ".." counting as one, and the last
+// result is false for a name that has no more.
+func (e *extractor) origin(archiveName string) (start string, elements []string, ok bool) {
+	native := filepath.FromSlash(archiveName)
+	volume := filepath.VolumeName(native)
+
+	elements = elementsOf(native[len(volume):])
+	if len(elements) < e.opts.stripComponents {
+		return "", nil, false
+	}
+
+	root := filepath.VolumeName(e.base)
+
+	// Before anything is looked for under the name.
+	if volume != "" && !sameVolume(volume, root) {
+		e.reportf("%s: %v", archiveName, errOtherVolume)
+
+		return "", nil, false
+	}
+
+	start = e.base
+
+	if filepath.IsAbs(native) || strings.HasPrefix(archiveName, "/") {
+		start = root + string(filepath.Separator)
+	}
+
+	return start, elements[e.opts.stripComponents:], true
+}
+
+// elementsOf is a path's elements, the empty ones and "." left out.
+func elementsOf(name string) []string {
+	var elements []string
+
+	for element := range strings.SplitSeq(filepath.ToSlash(name), "/") {
+		if element != "" && element != "." {
+			elements = append(elements, element)
+		}
+	}
+
+	return elements
+}
+
+// sameVolume is whether two volume names are one volume, by their spelling
+// alone. Never by asking the file system: one of them is the archive's, and
+// to ask about a share is to connect to its host.
+func sameVolume(one, other string) bool {
+	return strings.EqualFold(plainVolume(one), plainVolume(other))
+}
+
+// plainVolume is a volume name without the device prefix Windows lets it
+// carry: \\?\C: is C:, and \\?\UNC\host\share is \\host\share.
+func plainVolume(volume string) string {
+	const share = `UNC\`
+
+	for _, device := range []string{`\\?\`, `\\.\`, `\??\`} {
+		rest, ok := strings.CutPrefix(volume, device)
+		if !ok {
+			continue
+		}
+
+		if len(rest) >= len(share) && strings.EqualFold(rest[:len(share)], share) {
+			return `\\` + rest[len(share):]
+		}
+
+		return rest
+	}
+
+	return volume
+}
+
+// find is the path the system finds for elements from start, a directory
+// with no symbolic link in its own name: a link is followed, and a ".." is
+// then the parent of where it led, not of the link. os.Root would follow
+// neither a link that names its target from the root, nor one out of a
+// root: under -P a path from the file system root meets the first wherever
+// the system has one. From the first element that cannot be followed, the
+// rest is taken by its spelling: there is nothing there to follow.
+func find(start string, elements []string) string {
+	links := 0
+	here, taken := walk(start, elements, &links)
+
+	return filepath.Join(here, filepath.Join(elements[taken:]...))
+}
+
+// maxLinks is how many symbolic links one name may go through, the
+// system's own bound on a loop of them.
+const maxLinks = 255
+
+// walk goes from here, a directory with no symbolic link in its name,
+// through elements as the system would, and stops before the first one it
+// cannot follow: its results are where it got to and how many it took.
+func walk(here string, elements []string, links *int) (string, int) {
+	for taken, element := range elements {
+		if element == ".." {
+			here = filepath.Dir(here)
+
+			continue
+		}
+
+		next := filepath.Join(here, element)
+
+		info, err := os.Lstat(next)
+		if err != nil {
+			return here, taken
+		}
+
+		if info.Mode()&fs.ModeSymlink != 0 {
+			led, ok := follow(here, next, links)
+			if !ok {
+				return here, taken
+			}
+
+			next = led
+		}
+
+		here = next
+	}
+
+	return here, len(elements)
+}
+
+// follow is where the symbolic link, one in the directory dir, leads, when
+// all of its target is there. Not filepath.EvalSymlinks: a target on
+// another volume is not followed, and nothing is asked of that volume,
+// which may be a share on a host the archive chose when it made the link.
+func follow(dir, link string, links *int) (string, bool) {
+	*links++
+
+	target, err := os.Readlink(link)
+	if err != nil || *links > maxLinks {
+		return "", false
+	}
+
+	volume := filepath.VolumeName(target)
+	root := filepath.VolumeName(dir)
+	below := target[len(volume):]
+	rooted := below != "" && os.IsPathSeparator(below[0])
+
+	// A drive without a separator is that drive's own current directory.
+	if target == "" || volume != "" && (!rooted || !sameVolume(volume, root)) {
+		return "", false
+	}
+
+	start := dir
+	if rooted {
+		start = root + string(filepath.Separator)
+	}
+
+	elements := elementsOf(below)
+	led, taken := walk(start, elements, links)
+
+	return led, taken == len(elements)
 }
 
 func (e *extractor) dir(name string, header *tar.Header) error {
@@ -319,7 +472,7 @@ func (e *extractor) symlink(name string, header *tar.Header) error {
 // hardlink links name to an entry extracted earlier; the link's target is an
 // archive name too, subject to the same stripping.
 func (e *extractor) hardlink(name string, header *tar.Header) error {
-	target, ok := e.memberName(header.Linkname)
+	target, ok := e.memberName(header.Linkname, false)
 	if !ok || target == "" {
 		return fmt.Errorf("%w: %q", errLinkTarget, header.Linkname)
 	}
