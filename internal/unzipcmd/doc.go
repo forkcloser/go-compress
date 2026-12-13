@@ -24,7 +24,8 @@
 // What the system refuses to create is said in Info-ZIP's words, the
 // system's reason under them, and ends with Info-ZIP's status for it: 50
 // for an entry's own file, or the old one that -o cannot delete, 2 for a
-// directory.
+// directory. What stands at an entry's name is deleted as a file is: a
+// directory there, empty or not, is an old one that cannot be, and stays.
 //
 // Exit status is Info-ZIP's: 0, 1 after a warning (an entry skipped, an
 // archive without a member, which is that warning and nothing more), 2 when

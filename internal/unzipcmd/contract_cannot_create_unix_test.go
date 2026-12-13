@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -17,9 +18,9 @@ import (
 
 // refusal is one extraction that cannot create something: the entries, what
 // is under the directory before the run (a name ending in "/" is a
-// directory; "!" ahead of a directory's name takes its write permission
-// once the rest is made), the options, and what is said, "OUT" standing
-// for the directory.
+// directory; "!" takes the directory's write permission once the rest is
+// made), the options, what is said, "OUT" standing for the directory, and
+// what is left there: a file's content, or "/" for a directory.
 type refusal struct {
 	name    string
 	members []member
@@ -33,6 +34,15 @@ type refusal struct {
 
 // unable is how checkdir goes on to name the entry.
 const unable = "\n                 unable to process "
+
+// aDirectory is the system's reason for not unlinking a directory.
+func aDirectory() string {
+	if runtime.GOOS == "linux" {
+		return "Is a directory"
+	}
+
+	return "Operation not permitted"
+}
 
 func refusals() []refusal {
 	one := []member{{name: "inner.txt", data: "new\n"}}
@@ -91,6 +101,24 @@ func refusals() []refusal {
 			left: map[string]string{"lnk": "old\n"},
 		},
 		{
+			name: "an empty directory where a file goes, -o", members: three, before: []string{"inner.txt/"},
+			opts: []string{"-o"}, status: unzipcmd.ExitDisk,
+			said: "error:  cannot delete old OUT/inner.txt\n        " + aDirectory() + "\n",
+			left: map[string]string{"a.txt": "a\n", "inner.txt": "/", "z.txt": "z\n"},
+		},
+		{
+			name: "a directory that holds a file where a file goes, -o", members: three,
+			before: []string{"inner.txt/", "inner.txt/kept"}, opts: []string{"-o"}, status: unzipcmd.ExitDisk,
+			said: "error:  cannot delete old OUT/inner.txt\n        " + aDirectory() + "\n",
+			left: map[string]string{"a.txt": "a\n", "inner.txt/kept": "old\n", "z.txt": "z\n"},
+		},
+		{
+			name: "an empty directory where a link goes, -o", members: []member{{name: "lnk", link: "target"}},
+			before: []string{"lnk/"}, opts: []string{"-o"}, status: unzipcmd.ExitDisk,
+			said: "error:  cannot delete old OUT/lnk\n        " + aDirectory() + "\n",
+			left: map[string]string{"lnk": "/"},
+		},
+		{
 			name: "a file where a parent goes", members: deep, before: []string{"sub"}, status: unzipcmd.ExitError,
 			said: "checkdir error:  OUT/sub exists but is not directory" + unable + "sub/deeper/x.txt.\n",
 			left: map[string]string{"sub": "old\n", "ok.txt": "ok\n"},
@@ -135,6 +163,14 @@ func (r refusal) stage(t *testing.T) (out string, args []string) {
 			continue
 		}
 
+		if strings.HasSuffix(name, "/") {
+			if err := os.Mkdir(filepath.Join(out, name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			continue
+		}
+
 		if err := os.WriteFile(filepath.Join(out, name), []byte("old\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -146,9 +182,10 @@ func (r refusal) stage(t *testing.T) (out string, args []string) {
 // TestContractWhatCannotBeCreated: what the system refuses is said in
 // Info-ZIP's words, with the system's reason under them, and ends with its
 // status: 50 for an entry's own file, or the old one -o cannot delete, 2
-// for a directory. The words were this command's own, the status always 2,
-// a failed delete was said to be a failed creation, and the extraction
-// directory was given no reason.
+// for a directory. What -o cannot delete is a directory too, empty or not:
+// it is left as it is. The words were this command's own, the status
+// always 2, a failed delete was said to be a failed creation, and the
+// extraction directory was given no reason.
 func TestContractWhatCannotBeCreated(t *testing.T) {
 	t.Parallel()
 
@@ -169,6 +206,14 @@ func TestContractWhatCannotBeCreated(t *testing.T) {
 			}
 
 			for name, content := range tc.left {
+				if content == "/" {
+					if info, err := os.Lstat(filepath.Join(out, name)); err != nil || !info.IsDir() {
+						t.Errorf("%s is no directory any more", name)
+					}
+
+					continue
+				}
+
 				if got := readFile(t, filepath.Join(out, name)); got != content {
 					t.Errorf("%s holds %q, want %q", name, got, content)
 				}
