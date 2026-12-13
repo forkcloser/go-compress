@@ -124,6 +124,20 @@ func (e *extractor) errorf(format string, args ...any) {
 	fmt.Fprintf(e.stderr, format+"\n", args...)
 }
 
+// refused says in Info-ZIP's words what the system refused at an entry's
+// own name, which is its status 50: verb is "create" or "delete old".
+func (e *extractor) refused(verb, name string, err error) {
+	e.status = worse(e.status, ExitDisk)
+
+	fmt.Fprintf(e.stderr, "error:  cannot %s %s\n        %v\n", verb, e.display(name), reason(err))
+}
+
+// processed is the name Info-ZIP gives an entry it is unable to process:
+// the one stored, less its leading slashes.
+func processed(file *zip.File) string {
+	return strings.TrimLeft(file.Name, "/")
+}
+
 // open is an entry's data, or nothing once the reason is reported. It comes
 // before anything is done in the entry's place: what cannot be read
 // replaces nothing.
@@ -212,7 +226,7 @@ func (e *extractor) display(name string) string {
 }
 
 func (e *extractor) directory(name string, file *zip.File, mode os.FileMode) {
-	if !e.parents(name) {
+	if !e.parents(name, file) {
 		return
 	}
 
@@ -220,11 +234,7 @@ func (e *extractor) directory(name string, file *zip.File, mode os.FileMode) {
 
 	// A directory that is already there is not this run's to give a mode or
 	// a time to: the entry creates nothing, and nothing is said of it.
-	if err := e.root.Mkdir(name, perm|constants.OwnerAccess); err != nil {
-		if info, statErr := e.root.Stat(name); statErr != nil || !info.IsDir() {
-			e.errorf("checkdir error:  cannot create %s: %v", e.display(name), reason(err))
-		}
-
+	if made, _ := e.mkdir(name, perm|constants.OwnerAccess, file); !made {
 		return
 	}
 
@@ -251,30 +261,65 @@ func (e *extractor) directory(name string, file *zip.File, mode os.FileMode) {
 }
 
 // parents creates an entry's parent directories, as Info-ZIP does for an
-// archive without directory entries.
-func (e *extractor) parents(name string) bool {
+// archive without directory entries: one at a time, so that the one that
+// cannot be had is the one named.
+func (e *extractor) parents(name string, file *zip.File) bool {
 	parent := path.Dir(name)
 	if parent == "." {
 		return true
 	}
 
-	if err := e.root.MkdirAll(parent, anyDirectory); err != nil {
-		e.errorf("checkdir error:  cannot create %s: %v", e.display(parent), reason(err))
+	built := ""
 
-		return false
+	for part := range strings.SplitSeq(parent, "/") {
+		built = path.Join(built, part)
+
+		if _, there := e.mkdir(built, anyDirectory, file); !there {
+			return false
+		}
 	}
 
 	return true
 }
 
+// mkdir makes one directory for an entry, and reports whether it made it
+// and whether it is there: what is in its place and is no directory, and
+// what the system refuses, are said in Info-ZIP's words.
+func (e *extractor) mkdir(name string, perm os.FileMode, file *zip.File) (made, there bool) {
+	err := e.root.Mkdir(name, perm)
+	if err == nil {
+		return true, true
+	}
+
+	const unable = "\n                 unable to process %s."
+
+	switch info, statErr := e.root.Stat(name); {
+	case statErr == nil && info.IsDir():
+		return false, true
+	case statErr == nil:
+		e.errorf("checkdir error:  %s exists but is not directory"+unable, e.display(name), processed(file))
+	default:
+		e.errorf("checkdir error:  cannot create %s\n                 %v"+unable,
+			e.display(name), reason(err), processed(file))
+	}
+
+	return false, false
+}
+
 // exists is whether an entry's place is taken and must stay so: under -n
 // silently, otherwise with the warning that stands for Info-ZIP's prompt.
-// Under -o whatever is there is removed first.
+// Under -o whatever is there is removed first, and stays only when the
+// system refuses that.
 func (e *extractor) exists(name string) bool {
 	if e.opts.overwrite {
-		_ = e.root.Remove(name)
+		err := e.root.Remove(name)
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
 
-		return false
+		e.refused("delete old", name, err)
+
+		return true
 	}
 
 	if _, err := e.root.Lstat(name); err != nil {
@@ -296,7 +341,7 @@ func (e *extractor) file(name string, file *zip.File, mode os.FileMode) {
 
 	defer func() { _ = data.Close() }() // read-only: a close error carries nothing
 
-	if !e.parents(name) || e.exists(name) {
+	if !e.parents(name, file) || e.exists(name) {
 		return
 	}
 
@@ -304,7 +349,7 @@ func (e *extractor) file(name string, file *zip.File, mode os.FileMode) {
 
 	out, err := e.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
-		e.errorf("%s:  cannot create: %v", e.display(name), reason(err))
+		e.refused("create", name, err)
 
 		return
 	}
@@ -484,12 +529,14 @@ func (e *extractor) symlink(name string, file *zip.File) {
 		return
 	}
 
-	if !e.parents(name) || e.exists(name) {
+	if !e.parents(name, file) || e.exists(name) {
 		return
 	}
 
+	// The file that stands for the link is what is not created, and
+	// Info-ZIP says so as of any file.
 	if err := e.hold(name, target); err != nil {
-		e.errorf("%s:  cannot create symbolic link: %v", e.display(name), reason(err))
+		e.refused("create", name, err)
 
 		return
 	}

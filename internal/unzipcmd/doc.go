@@ -20,6 +20,11 @@
 // it; until then a file holds its target, so nothing is extracted through
 // a link the archive brought: an entry named through one is an error.
 //
+// What the system refuses to create is said in Info-ZIP's words, the
+// system's reason under them, and ends with Info-ZIP's status for it: 50
+// for an entry's own file, or the old one that -o cannot delete, 2 for a
+// directory.
+//
 // Exit status is Info-ZIP's: 0, 1 after a warning (an entry skipped, an
 // archive without a member, which is that warning and nothing more), 2 when
 // an entry is damaged, 5 when one is encrypted, 9 when the archive cannot be

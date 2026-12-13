@@ -409,7 +409,7 @@ func TestSafety(t *testing.T) {
 	for _, want := range []string{
 		`skipped "../" path component(s) in ../../evil.txt`,
 		`skipped "../" path component(s) in ok/../fine.txt`,
-		"cannot create " + out + "/escape",
+		out + "/escape exists but is not directory",
 	} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, stderr)

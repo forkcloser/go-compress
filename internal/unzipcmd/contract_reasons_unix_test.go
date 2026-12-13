@@ -29,12 +29,10 @@ func TestContractReasonIsTheSystemsWords(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	want := "checkdir error:  " + filepath.Join(out, "d") + " exists but is not directory\n"
+
 	status, _, stderr := run(t, "-o", archive, "-d", out)
-	if want := "checkdir error:  cannot create " + filepath.Join(
-		out,
-		"d",
-	) + ": File exists\n"; status != unzipcmd.ExitError ||
-		!strings.Contains(stderr, want) {
+	if status != unzipcmd.ExitError || !strings.Contains(stderr, want) {
 		t.Errorf("exit %d, stderr %q; want %d and %q", status, stderr, unzipcmd.ExitError, want)
 	}
 
@@ -50,12 +48,10 @@ func TestContractReasonIsTheSystemsWords(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	want = "error:  cannot create " + filepath.Join(closed, "l") + "\n        Permission denied\n"
+
 	status, _, stderr = run(t, "-o", linked, "-d", closed)
-	if want := filepath.Join(
-		closed,
-		"l",
-	) + ":  cannot create symbolic link: Permission denied\n"; status != unzipcmd.ExitError ||
-		!strings.Contains(stderr, want) {
-		t.Errorf("exit %d, stderr %q; want %d and %q", status, stderr, unzipcmd.ExitError, want)
+	if status != unzipcmd.ExitDisk || stderr != want {
+		t.Errorf("exit %d, stderr %q; want %d and %q", status, stderr, unzipcmd.ExitDisk, want)
 	}
 }

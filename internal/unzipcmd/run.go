@@ -20,6 +20,7 @@ const (
 	ExitArchive     = 9
 	ExitUsage       = 10
 	ExitNoMatch     = 11
+	ExitDisk        = 50
 	ExitUnsupported = 81
 )
 
@@ -27,7 +28,7 @@ const (
 // an error by its value, over a pattern that matched nothing, over an entry
 // skipped for its method, over a warning.
 func worse(one, other int) int {
-	severity := []int{ExitOK, ExitWarning, ExitUnsupported, ExitNoMatch, ExitError, ExitPassword}
+	severity := []int{ExitOK, ExitWarning, ExitUnsupported, ExitNoMatch, ExitError, ExitPassword, ExitDisk}
 
 	if slices.Index(severity, other) > slices.Index(severity, one) {
 		return other
@@ -228,7 +229,7 @@ func extract(opts *options, files []*zip.File, stdout, stderr io.Writer) int {
 
 	// #nosec G301 -- the directory extracted into is the user's to share: their umask keeps others out, or not
 	if err := os.MkdirAll(dir, anyDirectory); err != nil {
-		fmt.Fprintf(stderr, "checkdir error:  cannot create %s\n", dir)
+		fmt.Fprintf(stderr, "checkdir:  cannot create extraction directory: %s\n           %v\n", dir, reason(err))
 
 		return ExitError
 	}
