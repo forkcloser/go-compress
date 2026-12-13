@@ -64,6 +64,7 @@ type options struct {
 	archive         string // "" when not given, "-" for standard input or output
 	verbose         bool
 	compression     compression
+	chosen          string // the program GNU tar knows the compression option by, "" before any
 	autoCompress    bool
 	stripComponents int
 	samePermissions bool
@@ -202,11 +203,11 @@ func (o *options) short(letter rune) error {
 	case 'v':
 		o.verbose = true
 	case 'z':
-		o.compression = compressGzip
+		return o.choose("gzip", compressGzip)
 	case 'J':
-		o.compression = compressXz
+		return o.choose("xz", compressXz)
 	case 'j':
-		o.compression = compressBzip2
+		return o.choose("bzip2", compressBzip2)
 	case 'a':
 		o.autoCompress = true
 	case 'p':
@@ -331,13 +332,13 @@ func longFlags() map[string]func(*options) error {
 		"get":                  func(opts *options) error { return opts.setMode(modeExtract) },
 		"list":                 func(opts *options) error { return opts.setMode(modeList) },
 		"verbose":              setFlag(func(opts *options) { opts.verbose = true }),
-		"gzip":                 setFlag(func(opts *options) { opts.compression = compressGzip }),
-		"gunzip":               setFlag(func(opts *options) { opts.compression = compressGzip }),
-		"ungzip":               setFlag(func(opts *options) { opts.compression = compressGzip }),
-		"xz":                   setFlag(func(opts *options) { opts.compression = compressXz }),
-		"bzip2":                setFlag(func(opts *options) { opts.compression = compressBzip2 }),
-		"zstd":                 setFlag(func(opts *options) { opts.compression = compressZstd }),
-		"lz4":                  setFlag(func(opts *options) { opts.compression = compressLz4 }),
+		"gzip":                 func(opts *options) error { return opts.choose("gzip", compressGzip) },
+		"gunzip":               func(opts *options) error { return opts.choose("gzip", compressGzip) },
+		"ungzip":               func(opts *options) error { return opts.choose("gzip", compressGzip) },
+		"xz":                   func(opts *options) error { return opts.choose("xz", compressXz) },
+		"bzip2":                func(opts *options) error { return opts.choose("bzip2", compressBzip2) },
+		"zstd":                 func(opts *options) error { return opts.choose("zstd", compressZstd) },
+		"lz4":                  func(opts *options) error { return opts.choose("lz4", compressLz4) },
 		"auto-compress":        setFlag(func(opts *options) { opts.autoCompress = true }),
 		"same-permissions":     setFlag(func(opts *options) { opts.samePermissions = true }),
 		"preserve-permissions": setFlag(func(opts *options) { opts.samePermissions = true }),
@@ -407,8 +408,6 @@ const (
 // frame may declare is then two to that power, above the default or below
 // it, and of several --long the first is the one, both as for zstd itself.
 func (o *options) setZstdWindow(arguments []string) error {
-	o.zstdWindow = 0
-
 	for _, argument := range arguments {
 		value, isLong := strings.CutPrefix(argument, "--long")
 		if !isLong {
@@ -448,19 +447,33 @@ func (o *options) setCompressProgram(program string) error {
 		return usage("option '--use-compress-program' requires a program")
 	}
 
-	if known, ok := knownProgram(fields[0]); ok {
-		o.compression = known
-		o.program = ""
+	known, ok := knownProgram(fields[0])
+	if !ok {
+		o.program = program
 
-		if known == compressZstd {
-			return o.setZstdWindow(fields[1:])
-		}
-
-		return nil
+		return o.choose(program, compressProgram)
 	}
 
-	o.compression = compressProgram
-	o.program = program
+	if err := o.choose(program, known); err != nil {
+		return err
+	}
+
+	if known == compressZstd {
+		return o.setZstdWindow(fields[1:])
+	}
+
+	return nil
+}
+
+// choose takes a compression option, which GNU tar knows by the program
+// it names: two that name different programs are refused, as it refuses
+// them, and the same one twice is one.
+func (o *options) choose(program string, kind compression) error {
+	if o.chosen != "" && o.chosen != program {
+		return usage("Conflicting compression options")
+	}
+
+	o.chosen, o.compression = program, kind
 
 	return nil
 }

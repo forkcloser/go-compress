@@ -41,5 +41,6 @@
 // An archive is written plain, or in gzip, xz, zstd or lz4. bzip2 is read
 // and not written: on --create, -j, and under -a a name with a suffix GNU
 // tar gives to bzip2, compress, lzip, lzma or lzop, are usage errors,
-// raised before the archive is opened.
+// raised before the archive is opened. So are two compression options that
+// name different programs, as for GNU tar: -z with -J, or -z with -I xz.
 package tarcmd
