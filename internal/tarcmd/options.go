@@ -492,7 +492,7 @@ func (o *options) setFormat(value string) error {
 }
 
 func (o *options) setOwner(value string) error {
-	spec, err := parseOwner(value, lookupUser)
+	spec, err := parseOwner(value, ids{lookupUser, userName})
 	if err != nil {
 		return err
 	}
@@ -503,7 +503,7 @@ func (o *options) setOwner(value string) error {
 }
 
 func (o *options) setGroup(value string) error {
-	spec, err := parseOwner(value, lookupGroup)
+	spec, err := parseOwner(value, ids{lookupGroup, groupName})
 	if err != nil {
 		return err
 	}
@@ -650,9 +650,17 @@ func (o *options) oneReaderOfStdin() error {
 	}
 }
 
+// ids resolves a name to its id, and an id to the name the system has for
+// it, which is none when it has none.
+type ids struct {
+	lookup func(name string) (int, error)
+	named  func(id int) string
+}
+
 // parseOwner reads NAME, NAME:ID, :ID or a bare ID. A name without an id is
-// resolved through lookup; a bare number is an id with no name.
-func parseOwner(spec string, lookup func(name string) (int, error)) (*ownerSpec, error) {
+// resolved through the system; an id without a name gets the name the
+// system has for it, as the owner of a file does.
+func parseOwner(spec string, system ids) (*ownerSpec, error) {
 	name, id, hasID := strings.Cut(spec, ":")
 
 	if hasID {
@@ -661,14 +669,18 @@ func parseOwner(spec string, lookup func(name string) (int, error)) (*ownerSpec,
 			return nil, usage("Invalid owner or group ID: '%s'", spec)
 		}
 
+		if name == "" {
+			name = system.named(n)
+		}
+
 		return &ownerSpec{name: name, id: n}, nil
 	}
 
 	if n, err := strconv.Atoi(name); err == nil && n >= 0 {
-		return &ownerSpec{id: n}, nil
+		return &ownerSpec{name: system.named(n), id: n}, nil
 	}
 
-	n, err := lookup(name)
+	n, err := system.lookup(name)
 	if err != nil {
 		return nil, usage("Invalid owner or group: '%s'", spec)
 	}
@@ -683,6 +695,26 @@ func lookupUser(name string) (int, error) {
 	}
 
 	return strconv.Atoi(u.Uid) //nolint:wrapcheck // a non-numeric uid is not a unix user
+}
+
+// userName is the name the system has for a user's id, or none.
+func userName(id int) string {
+	u, err := user.LookupId(strconv.Itoa(id))
+	if err != nil {
+		return ""
+	}
+
+	return u.Username
+}
+
+// groupName is the name the system has for a group's id, or none.
+func groupName(id int) string {
+	g, err := user.LookupGroupId(strconv.Itoa(id))
+	if err != nil {
+		return ""
+	}
+
+	return g.Name
 }
 
 func lookupGroup(name string) (int, error) {
