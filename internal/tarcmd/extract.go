@@ -78,7 +78,7 @@ func special(header *tar.Header) os.FileMode {
 func (e *extractor) extract(reader *tar.Reader) error {
 	for first := true; ; first = false {
 		header, err := reader.Next()
-		if errors.Is(err, io.EOF) {
+		if isEOF(err) {
 			break
 		}
 
