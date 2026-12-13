@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"io/fs"
 	"os"
@@ -303,7 +304,11 @@ func (e *extractor) file(name string, file *zip.File, mode os.FileMode) {
 		_ = out.Close()
 		_ = e.root.Remove(name)
 
-		e.errorf("%s:  %v", e.display(name), err)
+		if errors.Is(err, errCRC) {
+			e.damaged(name, file)
+		} else {
+			e.errorf("%s:  %v", e.display(name), err)
+		}
 
 		return
 	}
@@ -326,13 +331,32 @@ func (e *extractor) file(name string, file *zip.File, mode os.FileMode) {
 	_ = e.root.Chtimes(name, modTime(file), modTime(file))
 
 	if !e.opts.quiet {
-		verb := "inflating"
-		if file.Method == zip.Store {
-			verb = "extracting"
-		}
-
-		fmt.Fprintf(e.stdout, "%11s: %-22s  \n", verb, e.display(name))
+		fmt.Fprintf(e.stdout, "%11s: %-22s  \n", verb(file), e.display(name))
 	}
+}
+
+func verb(file *zip.File) string {
+	if file.Method == zip.Store {
+		return "extracting"
+	}
+
+	return "inflating"
+}
+
+// damaged says that an entry's data is not what its CRC says, as Info-ZIP
+// does: after the line that names the entry, which it leaves open on
+// standard output, or after the entry's path when quiet.
+func (e *extractor) damaged(name string, file *zip.File) {
+	e.status = worse(e.status, ExitError)
+
+	if e.opts.quiet {
+		fmt.Fprintf(e.stderr, damagedQuietly, e.display(name), mismatch(file))
+
+		return
+	}
+
+	fmt.Fprintf(e.stdout, "%11s: %-22s  ", verb(file), e.display(name))
+	fmt.Fprintf(e.stderr, " %v\n", mismatch(file))
 }
 
 // content opens an entry's data. An encrypted entry would open and inflate
@@ -374,7 +398,15 @@ func skipped(out io.Writer, name string, err error, quiet bool) int {
 	}
 }
 
-// copyContent writes an entry's data; the archive's CRC is checked at its end.
+// errCRC is Info-ZIP's words for data that is not what the entry's CRC says.
+var errCRC = errors.New("bad CRC")
+
+// damagedQuietly is Info-ZIP's line for such an entry where no line has
+// named it: under -q, and under -p.
+const damagedQuietly = "%-22s  %v\n"
+
+// copyContent writes an entry's data; the archive's CRC is checked at its
+// end, and the error for one that is wrong carries the two values.
 func copyContent(out io.Writer, file *zip.File) error {
 	data, err := content(file)
 	if err != nil {
@@ -383,13 +415,41 @@ func copyContent(out io.Writer, file *zip.File) error {
 
 	defer func() { _ = data.Close() }() // read-only: a close error carries nothing
 
-	return copyData(out, data)
+	if err := copyData(out, data); errors.Is(err, errCRC) {
+		return mismatch(file)
+	} else if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// mismatch is errCRC with the CRC the entry's data has and the one stored
+// for it, as Info-ZIP writes them. archive/zip keeps the first to itself,
+// so the entry is read once more for it: only an entry already known to be
+// damaged costs a second reading.
+func mismatch(file *zip.File) error {
+	data, err := content(file)
+	if err != nil {
+		return errCRC
+	}
+
+	defer func() { _ = data.Close() }() // read-only: a close error carries nothing
+
+	sum := crc32.NewIEEE()
+
+	// #nosec G110 -- nothing is kept of what is read
+	if _, err := io.Copy(sum, data); !errors.Is(err, zip.ErrChecksum) {
+		return errCRC
+	}
+
+	return fmt.Errorf("%w %08x  (should be %08x)", errCRC, sum.Sum32(), file.CRC32)
 }
 
 func copyData(out io.Writer, data io.Reader) error {
 	if _, err := io.Copy(out, data); err != nil { // #nosec G110 -- extracting the entry is the command
 		if errors.Is(err, zip.ErrChecksum) {
-			return errors.New("bad CRC") //nolint:err113 // Info-ZIP's words
+			return errCRC
 		}
 
 		return fmt.Errorf("invalid compressed data to inflate: %w", err)
