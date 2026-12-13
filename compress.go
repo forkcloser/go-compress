@@ -192,7 +192,8 @@ func Decompress(reader io.Reader) (io.ReadCloser, error) {
 
 	header, err := buffered.Peek(peek)
 	if err != nil && len(header) == 0 {
-		if errors.Is(err, io.EOF) {
+		//nolint:errorlint // the end is io.EOF itself: an error that wraps it is a failure
+		if err == io.EOF {
 			return nil, fmt.Errorf("%w: empty stream: %w", ErrCorrupt, io.ErrUnexpectedEOF)
 		}
 
@@ -296,7 +297,8 @@ func headerAt(ext extent, peek int) ([]byte, error) {
 	header := make([]byte, min(int64(peek), ext.size))
 
 	n, err := ext.readerAt.ReadAt(header, ext.offset)
-	if err != nil && !errors.Is(err, io.EOF) {
+	// The end is io.EOF itself: an error that wraps it is a failure.
+	if err != nil && err != io.EOF {
 		return nil, fmt.Errorf("%w: %w", ErrSource, err)
 	}
 

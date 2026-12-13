@@ -19,7 +19,6 @@ package compress
 
 import (
 	"archive/tar"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -111,7 +110,8 @@ func Untar(reader io.Reader, root *os.Root) error {
 
 	for {
 		header, err := tarReader.Next()
-		if errors.Is(err, io.EOF) {
+		// The end is io.EOF itself: an error that wraps it is a failure.
+		if err == io.EOF {
 			return nil
 		}
 

@@ -34,7 +34,8 @@ var (
 	ErrCorrupt = codec.ErrCorrupt
 
 	// ErrSource is the reader a stream comes from failing, with its own error
-	// in the chain. The caller that owns the reader acts on it.
+	// in the chain. A reader ends with io.EOF itself: an error that wraps it
+	// is a failure. The caller that owns the reader acts on it.
 	ErrSource = codec.ErrSource
 
 	// ErrDestination is the writer an encoder writes to failing, with its own
