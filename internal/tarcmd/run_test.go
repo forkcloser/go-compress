@@ -48,6 +48,13 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
+	// The names a listing prints depend on the locale: the tests' is UTF-8,
+	// whatever the environment they are run from names.
+	if err := os.Setenv("LC_ALL", "C.UTF-8"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
 	passthroughFilter = filepath.Join(dir, "passthrough")
 
 	script := "#!/bin/sh\nif [ \"$1\" = -d ]; then shift; fi\nexec cat\n"
