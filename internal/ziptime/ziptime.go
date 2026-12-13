@@ -33,6 +33,32 @@ func Of(header *zip.FileHeader) time.Time {
 	return time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), 0, local)
 }
 
+// Fields are a date and a time of day as numbers: what DOS fields hold, a
+// month, a day, an hour or a minute that no calendar and no clock has among
+// them, which a time cannot hold.
+type Fields struct{ Year, Month, Day, Hour, Minute int }
+
+// Stored is what an entry's DOS fields hold, as they are stored.
+func Stored(header *zip.FileHeader) Fields {
+	const (
+		firstYear = 1980
+
+		yearShift, monthShift, monthBits, dayBits = 9, 5, 0xf, 0x1f
+		hourShift, minuteShift, minuteBits        = 11, 5, 0x3f
+	)
+
+	//nolint:staticcheck // SA1019: the fields as stored are what is asked for, not the time read from them
+	date, clock := header.ModifiedDate, header.ModifiedTime
+
+	return Fields{
+		Year:   firstYear + int(date>>yearShift),
+		Month:  int(date >> monthShift & monthBits),
+		Day:    int(date & dayBits),
+		Hour:   int(clock >> hourShift),
+		Minute: int(clock >> minuteShift & minuteBits),
+	}
+}
+
 // Universal is the universal time an entry carries in its extra fields, and
 // whether it carries one: the last of them, as archive/zip has it. A field
 // of a known kind is not enough; it has to hold a modification time.

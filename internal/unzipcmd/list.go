@@ -5,22 +5,32 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/forkcloser/go-compress/internal/ziptime"
 )
 
 // list is -l: Info-ZIP's short listing, each entry's time in the zone of
 // whoever lists it; one with the DOS fields alone has no other zone, and
-// reads as stored.
+// reads as stored, a date no calendar has too.
 func list(files []*zip.File, stdout io.Writer) int {
 	fmt.Fprint(stdout, "  Length      Date    Time    Name\n---------  ---------- -----   ----\n")
 
 	var total uint64
 
 	for _, file := range files {
-		when := modTime(file).Local() //nolint:gosmopolitan // a listing is read in the zone of whoever asks for it
+		shown := ziptime.Stored(&file.FileHeader)
+
+		if universal, ok := ziptime.Universal(&file.FileHeader); ok {
+			when := universal.Local() //nolint:gosmopolitan // a listing is read in the zone of whoever asks for it
+			shown = ziptime.Fields{
+				Year: when.Year(), Month: int(when.Month()), Day: when.Day(), Hour: when.Hour(), Minute: when.Minute(),
+			}
+		}
+
 		total += file.UncompressedSize64
 
 		fmt.Fprintf(stdout, "%9d  %02d-%02d-%04d %02d:%02d   %s\n", file.UncompressedSize64,
-			when.Month(), when.Day(), when.Year(), when.Hour(), when.Minute(), file.Name)
+			shown.Month, shown.Day, shown.Year, shown.Hour, shown.Minute, file.Name)
 	}
 
 	fmt.Fprint(stdout, "---------                     -------\n")

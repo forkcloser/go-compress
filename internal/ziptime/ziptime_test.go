@@ -117,3 +117,27 @@ func TestContractUniversal(t *testing.T) {
 		}
 	}
 }
+
+// TestContractStoredIsTheFieldsAsTheyAre: the DOS fields are given as they
+// are stored, what no calendar and no clock has too, where the time read
+// from them is another day.
+func TestContractStoredIsTheFieldsAsTheyAre(t *testing.T) {
+	t.Parallel()
+
+	for _, want := range []ziptime.Fields{
+		{Year: 1980},
+		{Year: 1985, Month: 15, Day: 31, Hour: 31, Minute: 63},
+		{Year: 2107, Month: 12, Day: 31, Hour: 23, Minute: 59},
+		{Year: 2024, Month: 5, Day: 6, Hour: 7, Minute: 8},
+	} {
+		//nolint:staticcheck // SA1019: the fields as stored are what the test is about
+		header := &zip.FileHeader{
+			ModifiedDate: uint16((want.Year-1980)<<9 | want.Month<<5 | want.Day),
+			ModifiedTime: uint16(want.Hour<<11 | want.Minute<<5 | 29),
+		}
+
+		if got := ziptime.Stored(header); got != want {
+			t.Errorf("Stored is %v, want %v", got, want)
+		}
+	}
+}
