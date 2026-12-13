@@ -36,6 +36,7 @@ Common options:
   -T, --files-from=FILE      get names to extract or create from FILE
       --strip-components=N   strip N leading components from file names on extraction
       --no-recursion         avoid descending automatically in directories
+      --recursion            recurse into directories (default)
       --sort=ORDER           directory sorting order: none (default) or name
       --exclude=PATTERN      exclude files matching PATTERN, a wildcard
   -P, --absolute-names       don't strip leading '/'s or refuse '..' in file names
@@ -44,7 +45,8 @@ Compression:
   -a, --auto-compress        use archive suffix to determine the compression program
   -j, --bzip2                filter the archive through bzip2 (reading only)
   -J, --xz                   filter the archive through xz
-  -z, --gzip                 filter the archive through gzip
+  -z, --gzip, --gunzip, --ungzip
+                             filter the archive through gzip
       --zstd                 filter the archive through zstd
       --lz4                  filter the archive through lz4
   -I, --use-compress-program=PROG
@@ -63,8 +65,16 @@ Attributes:
   -p, --preserve-permissions, --same-permissions
                              extract information about file permissions
       --no-same-permissions  apply the user's umask when extracting permissions
+      --no-same-owner        extract files as yourself (always)
+      --delay-directory-restore
+                             delay setting modification times and permissions of
+                             extracted directories until the end of extraction
+                             (always)
+      --no-delay-directory-restore
+                             accepted: they are set at the end all the same
 
 Other:
+      --force-local          archive file is local even if it has a colon (always)
       --help                 give this help
       --version              print program version
 `

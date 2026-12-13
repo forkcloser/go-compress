@@ -3,13 +3,14 @@
 // use, on every platform, in pure Go.
 //
 // Modes: --create (-c), --extract (-x, --get) and --list (-t). Options: -f,
-// -C, -v, -z, -J, -j, --zstd, --lz4, -a, -p, -m, -T, --strip-components,
-// --no-same-owner, --no-same-permissions, --format, --owner, --group,
-// --numeric-owner, --mtime, --sort, --no-recursion, --exclude, -P
-// (--absolute-names), -I (--use-compress-program), --posix,
-// --delay-directory-restore and --force-local (accepted: directory
-// metadata is always restored last, and there are no remote archives),
-// --help, --version. The
+// -C, -v, -z (--gzip, --gunzip, --ungzip), -J, -j, --zstd, --lz4, -a, -p,
+// -m, -T, --strip-components, --no-same-owner, --no-same-permissions,
+// --format, --owner, --group, --numeric-owner, --mtime, --sort,
+// --no-recursion, --recursion, --exclude, -P (--absolute-names), -I
+// (--use-compress-program), --posix, --delay-directory-restore,
+// --no-delay-directory-restore and --force-local (accepted: directory
+// metadata is always restored last, with either, and there are no remote
+// archives), --help, --version. The
 // first argument may be an old-style option bundle (xf, cvzf); short options
 // cluster (-xzf); long options take their argument after '=' or as the next
 // word and may be given as any unambiguous prefix of their name, as GNU tar
