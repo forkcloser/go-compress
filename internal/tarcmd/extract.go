@@ -230,18 +230,25 @@ func (e *extractor) memberName(archiveName string, isDir bool) (string, bool) {
 		elements = append(elements, element)
 	}
 
+	rest, ok := e.stripped(elements)
+
+	return path.Join(rest...), ok
+}
+
+// stripped is what --strip-components leaves of a name's elements; false
+// for a name it leaves nothing of. That one is no name, where "./" with
+// nothing to strip is the directory extracted into.
+func (e *extractor) stripped(elements []string) ([]string, bool) {
 	strip := e.opts.stripComponents
 	if strip == 0 {
-		return path.Join(elements...), true
+		return elements, true
 	}
 
-	// A name stripped to nothing is no name, where "./" with nothing to
-	// strip is the directory extracted into.
 	if len(elements) <= strip {
-		return "", false
+		return nil, false
 	}
 
-	return path.Join(elements[strip:]...), true
+	return elements[strip:], true
 }
 
 // absoluteName is memberName under -P: GNU tar's --absolute-names, which
@@ -291,8 +298,8 @@ func (e *extractor) origin(archiveName string) (start string, elements []string,
 	native := filepath.FromSlash(archiveName)
 	volume := filepath.VolumeName(native)
 
-	elements = elementsOf(native[len(volume):])
-	if len(elements) < e.opts.stripComponents {
+	elements, ok = e.stripped(elementsOf(native[len(volume):]))
+	if !ok {
 		return "", nil, false
 	}
 
@@ -311,7 +318,7 @@ func (e *extractor) origin(archiveName string) (start string, elements []string,
 		start = root + string(filepath.Separator)
 	}
 
-	return start, elements[e.opts.stripComponents:], true
+	return start, elements, true
 }
 
 // elementsOf is a path's elements, the empty ones and "." left out.
