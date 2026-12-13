@@ -179,9 +179,9 @@ func TestExtract(t *testing.T) {
 
 	want := []string{
 		"Archive:  " + archive,
-		"   creating: " + out + "/d",
+		"   creating: " + out + "/d/",
 		"  inflating: " + out + "/d/a.txt",
-		"   creating: " + out + "/d/sub",
+		"   creating: " + out + "/d/sub/",
 		" extracting: " + out + "/d/sub/b.txt",
 		"    linking: " + out + "/d/link  -> a.txt",
 	}

@@ -237,7 +237,9 @@ func (e *extractor) directory(name string, file *zip.File, mode os.FileMode) {
 	e.dirs = append(e.dirs, dirEntry{name: name, mode: perm, modTime: modTime(file)})
 
 	if !e.opts.quiet {
-		fmt.Fprintf(e.stdout, "%11s: %s\n", "creating", e.display(name))
+		// Named as Info-ZIP's source names it, each directory of the path
+		// closed by its slash.
+		fmt.Fprintf(e.stdout, "%11s: %s/\n", "creating", e.display(name))
 	}
 }
 
