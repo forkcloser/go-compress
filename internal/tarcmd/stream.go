@@ -324,6 +324,18 @@ func finish(opts *options, reader io.ReadCloser) error {
 	return nil
 }
 
+// next is the archive's next header. A name archive/tar calls insecure,
+// when the process is set to have them reported, comes with its header and
+// is no error here: what a name may reach is settled where it is extracted.
+func next(reader *tar.Reader) (*tar.Header, error) {
+	header, err := reader.Next()
+	if header != nil && errors.Is(err, tar.ErrInsecurePath) {
+		return header, nil
+	}
+
+	return header, err //nolint:wrapcheck // as Next returns it: the end is io.EOF itself
+}
+
 // isEOF is whether err is io.EOF itself: the end of what was being read.
 // Never errors.Is: an error that wraps io.EOF is its reader's failure, and
 // taken for the end it makes a whole archive of the part that was read.
