@@ -59,41 +59,56 @@ func (*message) Close() error { return nil }
 func TestContractReadAheadCloseWaitsForOneRead(t *testing.T) {
 	t.Parallel()
 
-	// Room for the Reads this test never lets in, so that one entered
-	// against the contract is counted and not parked.
-	decoder := &stepped{entered: make(chan struct{}, 8), allow: make(chan struct{})}
-	reader := compress.ReadAhead(decoder)
+	// In a bubble, with no clock: a Read or a Close that does not return
+	// is the bubble's deadlock, told with every goroutine's stack.
+	synctest.Test(t, func(t *testing.T) {
+		// Room for the Reads this test never lets in, so that one entered
+		// against the contract is counted and not parked.
+		decoder := &stepped{entered: make(chan struct{}, 8), allow: make(chan struct{})}
+		reader := compress.ReadAhead(decoder)
 
-	decoder.allow <- struct{}{}
+		// Whatever a broken goroutine still reads is let through at the end.
+		defer close(decoder.allow)
 
-	// The first Read gave its byte; the decoder is in its second.
-	eventually(t, "the Read of the decoder's first byte", func() {
-		_, _ = io.ReadFull(reader, make([]byte, 1))
+		decoder.allow <- struct{}{}
+
+		// The first Read gave its byte; the decoder is in its second.
+		if _, err := io.ReadFull(reader, make([]byte, 1)); err != nil {
+			t.Fatalf("the Read of the decoder's first byte: %v", err)
+		}
 
 		<-decoder.entered
 		<-decoder.entered
-	})
 
-	closed := make(chan error, 1)
+		closed := make(chan error, 1)
 
-	go func() { closed <- reader.Close() }()
+		go func() { closed <- reader.Close() }()
 
-	// A Read that answers ErrClosed: Close has come, and waits.
-	if _, err := reader.Read(make([]byte, 1)); !errors.Is(err, compress.ErrClosed) {
-		t.Fatalf("a Read under Close: %v", err)
-	}
+		// A Read that answers ErrClosed: Close has come, and waits.
+		if _, err := reader.Read(make([]byte, 1)); !errors.Is(err, compress.ErrClosed) {
+			t.Errorf("a Read under Close: %v", err)
+		}
 
-	decoder.allow <- struct{}{}
+		synctest.Wait()
 
-	eventually(t, "Close, once the decoder's current Read returned", func() {
+		select {
+		case err := <-closed:
+			t.Fatalf("Close returned, with %v, while the decoder was in a Read", err)
+		default:
+		}
+
+		decoder.allow <- struct{}{}
+
 		if err := <-closed; err != nil {
 			t.Errorf("Close: %v", err)
 		}
-	})
 
-	if more := len(decoder.entered); more != 0 {
-		t.Errorf("the decoder was read %d more times after the Read Close waited for", more)
-	}
+		synctest.Wait()
+
+		if more := len(decoder.entered); more != 0 {
+			t.Errorf("the decoder was read %d more times after the Read Close waited for", more)
+		}
+	})
 }
 
 // TestContractReadAheadDeliversWhatTheDecoderGave: the bytes are "exactly
@@ -105,24 +120,24 @@ func TestContractReadAheadDeliversWhatTheDecoderGave(t *testing.T) {
 
 	const text = "first message\n"
 
-	decoder := &message{text: text, release: make(chan struct{})}
-	reader := compress.ReadAhead(decoder)
+	// In a bubble: a message held back while the decoder waits is a Read
+	// that does not return, the bubble's deadlock.
+	synctest.Test(t, func(t *testing.T) {
+		decoder := &message{text: text, release: make(chan struct{})}
+		reader := compress.ReadAhead(decoder)
 
-	buf := make([]byte, len(text))
+		buf := make([]byte, len(text))
 
-	eventually(t, "the Read of a message the decoder gave, while the decoder waits", func() {
-		_, _ = io.ReadFull(reader, buf)
+		if _, err := io.ReadFull(reader, buf); err != nil || string(buf) != text {
+			t.Errorf("delivered %q, %v", buf, err)
+		}
+
+		close(decoder.release)
+
+		if err := reader.Close(); err != nil {
+			t.Error(err)
+		}
 	})
-
-	if string(buf) != text {
-		t.Errorf("delivered %q", buf)
-	}
-
-	close(decoder.release)
-
-	if err := reader.Close(); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // paced gives one byte a Read and counts the Reads entered; with turns, a
