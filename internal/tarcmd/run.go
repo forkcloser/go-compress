@@ -242,7 +242,7 @@ func openArchive(opts *options, stdin io.Reader) (io.ReadCloser, func(), error) 
 	if err != nil {
 		release()
 
-		return nil, nil, fmt.Errorf("%s: %w", opts.archive, err)
+		return nil, nil, fmt.Errorf("%s: %w", archiveName(opts), err)
 	}
 
 	return reader, release, nil
@@ -280,7 +280,7 @@ func extract(opts *options, stdin io.Reader, stdout, stderr io.Writer) (bool, er
 	}
 
 	if err := reader.Close(); err != nil && !errors.Is(err, io.EOF) {
-		return unpacker.failed, fmt.Errorf("%s: %w", opts.archive, err)
+		return unpacker.failed, fmt.Errorf("%s: %w", archiveName(opts), err)
 	}
 
 	return unpacker.failed, nil
@@ -328,7 +328,7 @@ func list(opts *options, stdin io.Reader, stdout, stderr io.Writer) (bool, error
 	}
 
 	if err := reader.Close(); err != nil && !errors.Is(err, io.EOF) {
-		return printer.failed, fmt.Errorf("%s: %w", opts.archive, err)
+		return printer.failed, fmt.Errorf("%s: %w", archiveName(opts), err)
 	}
 
 	return printer.failed, nil

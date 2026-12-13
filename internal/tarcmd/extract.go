@@ -72,17 +72,19 @@ func special(header *tar.Header) os.FileMode {
 // extract reads every entry and extracts it; an entry's own failure is
 // reported and the run goes on, a broken archive ends it.
 func (e *extractor) extract(reader *tar.Reader) error {
-	for {
+	for first := true; ; first = false {
 		header, err := reader.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 
 		if err != nil {
-			return archiveError(err)
+			return archiveError(archiveName(e.opts), first, err)
 		}
 
-		e.entry(reader, header)
+		if err := e.entry(reader, header); err != nil {
+			return archiveError(archiveName(e.opts), false, err)
+		}
 	}
 
 	for _, name := range e.members.missing() {
@@ -95,18 +97,20 @@ func (e *extractor) extract(reader *tar.Reader) error {
 }
 
 // entry extracts one header's entry, whose content reader is positioned at.
-func (e *extractor) entry(reader *tar.Reader, header *tar.Header) {
+// Its own failure is reported; the error returned is the archive's, whose
+// reader failed under the entry's content.
+func (e *extractor) entry(reader *tar.Reader, header *tar.Header) error {
 	if header.Typeflag == tar.TypeXGlobalHeader {
-		return
+		return nil
 	}
 
 	if !e.members.take(header.Name) || excluded(e.opts.excludes, header.Name) {
-		return
+		return nil
 	}
 
 	name, ok := e.memberName(header.Name)
 	if !ok {
-		return
+		return nil
 	}
 
 	if e.opts.verbose {
@@ -114,7 +118,7 @@ func (e *extractor) entry(reader *tar.Reader, header *tar.Header) {
 	}
 
 	if name == "" {
-		return // the archive's own root, destDir itself
+		return nil // the archive's own root, destDir itself
 	}
 
 	var err error
@@ -132,9 +136,38 @@ func (e *extractor) entry(reader *tar.Reader, header *tar.Header) {
 		err = fmt.Errorf("%w: %q", errUnsupportedType, header.Typeflag)
 	}
 
+	if failure, ok := errors.AsType[*readError](err); ok {
+		return failure.err
+	}
+
 	if err != nil {
 		e.reportf("%s: %v", header.Name, err)
 	}
+
+	return nil
+}
+
+// readError is the archive's reader failing while an entry's content was
+// read: no fault of the entry's, and the end of the run.
+type readError struct{ err error }
+
+func (r *readError) Error() string { return r.err.Error() }
+
+// content is an entry's content, and the error reading it failed with: a
+// copy returns its reader's error and its writer's alike.
+type content struct {
+	io.Reader
+
+	err error
+}
+
+func (c *content) Read(p []byte) (int, error) {
+	n, err := c.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		c.err = err
+	}
+
+	return n, err //nolint:wrapcheck // io.EOF must reach the copy unwrapped
 }
 
 // memberName turns an archive name into the path under the root: forward
@@ -251,8 +284,14 @@ func (e *extractor) file(reader io.Reader, name string, header *tar.Header) erro
 		return fmt.Errorf("Cannot open: %w", errReason(err))
 	}
 
-	if err := writeContent(f, reader, header); err != nil {
+	from := &content{Reader: reader}
+
+	if err := writeContent(f, from, header); err != nil {
 		_ = f.Close()
+
+		if from.err != nil {
+			return &readError{err: from.err}
+		}
 
 		return fmt.Errorf("Cannot write: %w", errReason(err))
 	}
