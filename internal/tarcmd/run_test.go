@@ -291,7 +291,7 @@ func TestCompression(t *testing.T) {
 		t.Parallel()
 
 		status, _, stderr := run(t, nil, "-cjf", filepath.Join(t.TempDir(), "a.tbz"), "-C", tree(t), ".")
-		if status != tarcmd.ExitError || !strings.Contains(stderr, "bzip2 compression is not supported") {
+		if status != tarcmd.ExitUsage || !strings.Contains(stderr, "bzip2 compression is not supported") {
 			t.Fatalf("exit %d, stderr %q", status, stderr)
 		}
 

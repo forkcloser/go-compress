@@ -22,7 +22,6 @@ import (
 )
 
 var (
-	errNoBzip2Writer      = errors.New("bzip2 compression is not supported")
 	errUnknownCompression = errors.New("unknown compression")
 	errChild              = errors.New("Child returned status")
 )
@@ -194,6 +193,31 @@ func magics() []struct {
 
 const magicPeek = 6
 
+// notWritten is a compression an archive name asks -a for that tar knows
+// by name alone, from the suffixes GNU tar gives it, and "" for any other
+// name. Z is compress in upper case only: z and taz are gzip.
+func notWritten(name string) string {
+	if strings.HasSuffix(name, ".Z") || strings.HasSuffix(name, ".taZ") {
+		return "compress"
+	}
+
+	lower := strings.ToLower(name)
+
+	for _, candidate := range []struct{ suffix, kind string }{
+		{".lz", "lzip"},
+		{".lzma", "lzma"},
+		{".tlz", "lzma"},
+		{".lzo", "lzop"},
+		{".tzo", "lzop"},
+	} {
+		if strings.HasSuffix(lower, candidate.suffix) {
+			return candidate.kind
+		}
+	}
+
+	return ""
+}
+
 // bySuffix is -a's rule: the compression an archive name implies, none for a
 // name without a known suffix.
 func bySuffix(name string) compression {
@@ -207,6 +231,7 @@ func bySuffix(name string) compression {
 		{".tgz", compressGzip},
 		{".taz", compressGzip},
 		{".gz", compressGzip},
+		{".z", compressGzip},
 		{".tar.xz", compressXz},
 		{".txz", compressXz},
 		{".xz", compressXz},
@@ -314,7 +339,7 @@ func openWriter(wrap compression, program string, writer io.Writer) (io.WriteClo
 	case compressLz4:
 		return lz4.NewWriter(writer)
 	case compressBzip2:
-		return nil, errNoBzip2Writer
+		// Refused with the options, before the archive was opened.
 	}
 
 	return nil, fmt.Errorf("%w: %d", errUnknownCompression, wrap)
