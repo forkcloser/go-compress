@@ -56,10 +56,6 @@ type dirEntry struct {
 	name    string
 	mode    os.FileMode
 	modTime time.Time
-	// made is whether this run created the directory for this entry: its
-	// mode is then the entry's with the owner's access added, less the
-	// umask, and without -p the addition is what there is to take back.
-	made bool
 }
 
 // anyDirectory is what a directory no entry describes is made with, for the
@@ -277,14 +273,13 @@ func (e *extractor) dir(name string, header *tar.Header) error {
 		return err
 	}
 
-	_, err := e.root.Lstat(name)
-	made := errors.Is(err, fs.ErrNotExist)
-
+	// With the owner's access, which it needs while it is filled and
+	// finishDirs takes back.
 	if err := e.root.MkdirAll(name, perm(header)|constants.OwnerAccess); err != nil {
 		return fmt.Errorf("Cannot mkdir: %w", errReason(err))
 	}
 
-	e.dirs = append(e.dirs, dirEntry{name: name, mode: special(header), modTime: header.ModTime, made: made})
+	e.dirs = append(e.dirs, dirEntry{name: name, mode: special(header), modTime: header.ModTime})
 
 	return nil
 }
@@ -433,20 +428,10 @@ func (e *extractor) prepare(name string) error {
 }
 
 // finishDirs applies the directories' modes and times (unless -m), deepest
-// first, so a parent's time is not moved by its children. The mode is the
-// entry's under -p; without it, a directory made for its entry loses the
-// owner's access it was lent to be filled and is left at the entry's mode
-// less the umask, as a file is.
+// first, so a parent's time is not moved by its children.
 func (e *extractor) finishDirs() {
 	for _, dir := range slices.Backward(e.dirs) {
-		switch {
-		case e.opts.samePermissions:
-			if err := e.root.Chmod(dir.name, dir.mode); err != nil {
-				e.reportf("%s: Cannot change mode: %v", dir.name, errReason(err))
-			}
-		case dir.made:
-			e.takeBack(dir)
-		}
+		e.setMode(dir)
 
 		if !e.opts.touch {
 			if err := e.root.Chtimes(dir.name, dir.modTime, dir.modTime); err != nil {
@@ -456,24 +441,34 @@ func (e *extractor) finishDirs() {
 	}
 }
 
-// takeBack removes from a directory this run made the owner's bits its
-// entry does not have. What the umask left of the others, and a setgid bit
-// the parent handed down, stay. Windows gives a directory no mode, so
-// nothing was lent there, and a Chmod would only mark it read-only.
-func (e *extractor) takeBack(dir dirEntry) {
-	lent := constants.OwnerAccess &^ dir.mode
-	if lent == 0 || runtime.GOOS == "windows" {
-		return
+// setMode gives a directory its entry's mode: the whole of it under -p,
+// and without -p its permissions less the umask, as a file gets them,
+// whether the run made the directory or found it there. What else the
+// directory's mode has stays, a setgid bit the parent handed down too.
+// Windows gives a directory no mode, and a Chmod would only mark it
+// read-only.
+func (e *extractor) setMode(dir dirEntry) {
+	mode := dir.mode
+
+	if !e.opts.samePermissions {
+		if runtime.GOOS == "windows" {
+			return
+		}
+
+		info, err := e.root.Stat(dir.name)
+		if err != nil {
+			e.reportf("%s: Cannot stat: %v", dir.name, errReason(err))
+
+			return
+		}
+
+		mode = info.Mode()&specialBits | dir.mode.Perm()&^umask
+		if mode == info.Mode()&(os.ModePerm|specialBits) {
+			return
+		}
 	}
 
-	info, err := e.root.Lstat(dir.name)
-	if err != nil {
-		e.reportf("%s: Cannot stat: %v", dir.name, errReason(err))
-
-		return
-	}
-
-	if err := e.root.Chmod(dir.name, info.Mode()&(os.ModePerm|specialBits)&^lent); err != nil {
+	if err := e.root.Chmod(dir.name, mode); err != nil {
 		e.reportf("%s: Cannot change mode: %v", dir.name, errReason(err))
 	}
 }
