@@ -39,6 +39,13 @@ func worse(one, other int) int {
 // Run is the unzip command: args follow the command name.
 func Run(args []string, stdout, stderr io.Writer, version string) int {
 	opts, err := parse(args)
+
+	// A test says everything on standard output, as Info-ZIP's does: what is
+	// wrong with the command line and with the archive as much as its report.
+	if opts.test {
+		stderr = stdout
+	}
+
 	if err != nil {
 		fmt.Fprintf(stderr, "unzip:  %v\n%s", err, helpText)
 
@@ -52,9 +59,9 @@ func Run(args []string, stdout, stderr io.Writer, version string) int {
 	}
 
 	// Of -l, -t and -p Info-ZIP refuses the one pair that cannot both be
-	// done, and says so where a test says everything: on standard output.
+	// done.
 	if opts.test && opts.pipe {
-		fmt.Fprintf(stdout, "error:  -fn or any combination of -c, -l, -p, -t, -u and -v options invalid\n%s", helpText)
+		fmt.Fprintf(stderr, "error:  -fn or any combination of -c, -l, -p, -t, -u and -v options invalid\n%s", helpText)
 
 		return ExitUsage
 	}
