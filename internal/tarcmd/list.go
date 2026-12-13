@@ -25,14 +25,14 @@ type lister struct {
 func (l *lister) list(reader *tar.Reader) error {
 	l.width = ugsWidth
 
-	for {
+	for first := true; ; first = false {
 		header, err := reader.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 
 		if err != nil {
-			return archiveError(err)
+			return archiveError(archiveName(l.opts), first, err)
 		}
 
 		if header.Typeflag == tar.TypeXGlobalHeader || !l.members.take(header.Name) ||

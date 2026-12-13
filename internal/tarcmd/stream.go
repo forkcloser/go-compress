@@ -1,6 +1,7 @@
 package tarcmd
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
 	"context"
@@ -300,18 +301,47 @@ func openReader(wrap compression, program string, zstdWindow uint64, reader io.R
 	return nil, fmt.Errorf("%w: %d", errUnknownCompression, wrap)
 }
 
-// archiveError words an error of the archive's reader. A zstd frame whose
-// window is over the limit is said to be that, with what allows it: the
-// decoder's own words name neither.
-func archiveError(err error) error {
-	if errors.Is(err, codec.ErrZstdWindow) {
+var (
+	errUnexpectedEOF = errors.New("Unexpected EOF in archive")
+	errNotAnArchive  = errors.New("This does not look like a tar archive")
+	errInvalidHeader = errors.New("Invalid header in archive")
+)
+
+// archiveError words an error of the archive's reader, as GNU tar does
+// where it has words for it: name is the archive, and first whether no
+// entry was read before. A zstd frame whose window is over the limit is
+// said to be that, with what allows it: the decoder's own words name
+// neither. Only an archive that ends early is an unexpected EOF: a header
+// that is none, a stream its decoder refuses and a read that failed are
+// each said as what they are.
+func archiveError(name string, first bool, err error) error {
+	switch {
+	case errors.Is(err, codec.ErrZstdWindow):
 		return fmt.Errorf(
 			"zstd window over the limit (--use-compress-program 'unzstd --long=N' allows 2^N bytes): %w",
 			err,
 		)
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return errUnexpectedEOF
+	case errors.Is(err, tar.ErrHeader) && first:
+		return errNotAnArchive
+	case errors.Is(err, tar.ErrHeader):
+		return errInvalidHeader
+	case errors.Is(err, codec.ErrCorrupt):
+		return fmt.Errorf("%s: %w", name, err)
+	default:
+		return fmt.Errorf("%s: Cannot read: %w", name, errReason(err))
+	}
+}
+
+// archiveName is the archive as a diagnostic names it: "-" is standard
+// input, which is also what no -f reads.
+func archiveName(opts *options) string {
+	if opts.archive == "" {
+		return "-"
 	}
 
-	return fmt.Errorf("Unexpected EOF in archive: %w", err)
+	return opts.archive
 }
 
 // nopWriteCloser is a plain archive's writer: the file is closed by the caller.
