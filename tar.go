@@ -92,7 +92,8 @@ func (t *trackedWriter) Write(p []byte) (int, error) {
 // Untar extracts a tar archive from reader into root: its directories, with
 // the module's directory permissions, and its regular files, with the
 // module's file permissions; the archive's own modes are not applied, and
-// every other kind of entry, symlinks included, is skipped. A sparse file
+// every other kind of entry, symlinks included, is skipped. A file the
+// archive types as contiguous is a regular file. A sparse file
 // is extracted with its holes left as holes: it takes on disk about what
 // the archive carries of it, and the time to pass over the rest, which
 // grows with the size it states. That size is the archive's to state,
@@ -136,7 +137,7 @@ func untarEntry(tarReader *tar.Reader, source *codec.Source, header *tar.Header,
 		if err := root.MkdirAll(name, constants.DirPermissions); err != nil {
 			return fmt.Errorf("%w: mkdir %s: %w", ErrDestination, header.Name, err)
 		}
-	case tar.TypeReg, tar.TypeGNUSparse:
+	case tar.TypeReg, tar.TypeGNUSparse, tar.TypeCont:
 		if dir := path.Dir(name); dir != "." {
 			if err := root.MkdirAll(dir, constants.DirPermissions); err != nil {
 				return fmt.Errorf("%w: mkdir %s: %w", ErrDestination, dir, err)
