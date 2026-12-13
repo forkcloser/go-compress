@@ -96,7 +96,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, version strin
 
 	switch opts.mode {
 	case modeCreate:
-		failed, changed, err = create(opts, stdout, stderr)
+		failed, changed, err = create(opts, stdin, stdout, stderr)
 	case modeExtract:
 		failed, err = extract(opts, stdin, stdout, stderr)
 	case modeList:
@@ -142,7 +142,7 @@ const archivePermissions = 0o666
 
 // create writes the archive to the -f file, or to stdout. Its results are
 // whether a member failed and whether one changed as it was read.
-func create(opts *options, stdout, stderr io.Writer) (failed, changed bool, err error) {
+func create(opts *options, stdin io.Reader, stdout, stderr io.Writer) (failed, changed bool, err error) {
 	out, verbose := stdout, stderr // on stdout, the archive; the names go where they do not corrupt it
 
 	var file *os.File
@@ -167,7 +167,8 @@ func create(opts *options, stdout, stderr io.Writer) (failed, changed bool, err 
 	}
 
 	archiver := &creator{
-		opts: opts, writer: tar.NewWriter(compressor), verbose: verbose, stderr: stderr, archive: regular(out),
+		opts: opts, writer: tar.NewWriter(compressor), stdin: stdin, verbose: verbose, stderr: stderr,
+		archive: regular(out),
 	}
 
 	for _, m := range opts.members {
@@ -238,7 +239,7 @@ func openArchive(opts *options, stdin io.Reader) (io.ReadCloser, func(), error) 
 }
 
 func extract(opts *options, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
-	members, err := newSelection(opts.members)
+	members, err := newSelection(opts.members, stdin)
 	if err != nil {
 		return false, err
 	}
@@ -292,7 +293,7 @@ func extractionRoot(opts *options) (rootDir, base string, err error) {
 }
 
 func list(opts *options, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
-	members, err := newSelection(opts.members)
+	members, err := newSelection(opts.members, stdin)
 	if err != nil {
 		return false, err
 	}

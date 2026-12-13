@@ -1,6 +1,7 @@
 package tarcmd
 
 import (
+	"io"
 	"strings"
 )
 
@@ -17,7 +18,7 @@ type selection struct {
 
 // newSelection reads the members' names; a -T list contributes one per
 // line.
-func newSelection(members []member) (*selection, error) {
+func newSelection(members []member, stdin io.Reader) (*selection, error) {
 	var names []string
 
 	for _, entry := range members {
@@ -27,7 +28,7 @@ func newSelection(members []member) (*selection, error) {
 			continue
 		}
 
-		listed, err := readList(entry.list)
+		listed, err := readList(entry.list, stdin)
 		if err != nil {
 			return nil, err
 		}

@@ -13,7 +13,8 @@
 // first argument may be an old-style option bundle (xf, cvzf); short options
 // cluster (-xzf); long options take their argument after '=' or as the next
 // word and may be given as any unambiguous prefix of their name, as GNU tar
-// and bsdtar take them. Anything else is a usage error. Members named for --extract or
+// and bsdtar take them. -T - reads the names from standard input, once, and
+// not in a run that reads the archive from there. Anything else is a usage error. Members named for --extract or
 // --list, on the command line or in -T files, select the entries taken: a
 // name as the archive carries it, or a directory with everything under it;
 // one no entry carries is reported and the status is 2. A sparse member is

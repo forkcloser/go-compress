@@ -20,6 +20,7 @@ import (
 type creator struct {
 	opts    *options
 	writer  *tar.Writer
+	stdin   io.Reader // where -T - reads names
 	verbose io.Writer // where -v prints names: stdout, or stderr when the archive is stdout
 	stderr  io.Writer
 	archive os.FileInfo // the file the archive is written to, nil when it is not a regular file
@@ -40,7 +41,7 @@ func (c *creator) addMember(entry member) error {
 		return c.add(entry.dir, entry.name)
 	}
 
-	names, err := readList(entry.list)
+	names, err := readList(entry.list, c.stdin)
 	if err != nil {
 		return err
 	}
@@ -54,18 +55,28 @@ func (c *creator) addMember(entry member) error {
 	return nil
 }
 
-// readList reads a -T file: one member name per line.
-func readList(file string) ([]string, error) {
-	f, err := xos.Open(file)
-	if err != nil {
-		return nil, fmt.Errorf("%s: Cannot open: %w", file, errReason(err))
-	}
+// stdio is the name that stands for standard input or output.
+const stdio = "-"
 
-	defer func() { _ = f.Close() }() // read-only: a close error carries nothing
+// readList reads a -T file, or stdin when it is named "-": one member name
+// per line.
+func readList(file string, stdin io.Reader) ([]string, error) {
+	source := stdin
+
+	if file != stdio {
+		f, err := xos.Open(file)
+		if err != nil {
+			return nil, fmt.Errorf("%s: Cannot open: %w", file, errReason(err))
+		}
+
+		defer func() { _ = f.Close() }() // read-only: a close error carries nothing
+
+		source = f
+	}
 
 	var names []string
 
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(source)
 	for scanner.Scan() {
 		if line := scanner.Text(); line != "" {
 			names = append(names, line)
