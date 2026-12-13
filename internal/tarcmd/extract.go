@@ -29,7 +29,7 @@ var (
 	errIsDir           = errors.New("Is a directory")
 	errUnsupportedType = errors.New("Cannot mknod: entry type is not supported")
 	errLinkTarget      = errors.New("Cannot hard link: target not extracted")
-	errAboveRoot       = errors.New("Member name resolves above the file system root")
+	errOtherVolume     = errors.New("Member name is on another volume")
 )
 
 // extractor writes an archive's entries under one directory, through an
@@ -226,12 +226,12 @@ func (e *extractor) memberName(archiveName string) (string, bool) {
 // absoluteName is memberName under -P: GNU tar's --absolute-names, which
 // keeps a leading slash and "..". An absolute name is that path; a relative
 // one is under -C's directory, ".." resolved against it. The result is the
-// path under the file system root e.root is opened at. --strip-components
-// drops leading elements first, ".." counting as one.
+// path under the file system root e.root is opened at, which is one
+// volume's: a name on another is refused. --strip-components drops leading
+// elements first, ".." counting as one.
 func (e *extractor) absoluteName(archiveName string) (string, bool) {
 	native := filepath.FromSlash(archiveName)
 	volume := filepath.VolumeName(native)
-	absolute := filepath.IsAbs(native) || strings.HasPrefix(archiveName, "/")
 
 	var elements []string
 
@@ -245,30 +245,52 @@ func (e *extractor) absoluteName(archiveName string) (string, bool) {
 		return "", false
 	}
 
-	rest := filepath.FromSlash(path.Join(elements[e.opts.stripComponents:]...))
+	root := filepath.VolumeName(e.base)
 
-	full := filepath.Join(e.base, rest)
-
-	if absolute {
-		if volume == "" {
-			volume = filepath.VolumeName(e.base)
-		}
-
-		full = filepath.Join(volume+string(filepath.Separator), rest)
-	}
-
-	name, err := filepath.Rel(filepath.VolumeName(full)+string(filepath.Separator), full)
-	if err != nil || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
-		e.reportf("%s: %v", archiveName, errAboveRoot)
+	if volume != "" && !sameVolume(volume, root) {
+		e.reportf("%s: %v", archiveName, errOtherVolume)
 
 		return "", false
 	}
 
-	if name == "." {
-		return "", true
+	under := ""
+	if !filepath.IsAbs(native) && !strings.HasPrefix(archiveName, "/") {
+		under = filepath.ToSlash(e.base[len(root):])
 	}
 
-	return filepath.ToSlash(name), true
+	// Cleaned from a separator: ".." stops at the root, as the system has
+	// it. From one alone: two would begin a UNC name.
+	below := strings.TrimLeft(under+"/"+path.Join(elements[e.opts.stripComponents:]...), "/")
+
+	return filepath.ToSlash(filepath.Clean("/" + below))[1:], true
+}
+
+// sameVolume is whether two volume names are one volume, by their spelling
+// alone. Never by asking the file system: one of them is the archive's, and
+// to ask about a share is to connect to its host.
+func sameVolume(one, other string) bool {
+	return strings.EqualFold(plainVolume(one), plainVolume(other))
+}
+
+// plainVolume is a volume name without the device prefix Windows lets it
+// carry: \\?\C: is C:, and \\?\UNC\host\share is \\host\share.
+func plainVolume(volume string) string {
+	const share = `UNC\`
+
+	for _, device := range []string{`\\?\`, `\\.\`, `\??\`} {
+		rest, ok := strings.CutPrefix(volume, device)
+		if !ok {
+			continue
+		}
+
+		if len(rest) >= len(share) && strings.EqualFold(rest[:len(share)], share) {
+			return `\\` + rest[len(share):]
+		}
+
+		return rest
+	}
+
+	return volume
 }
 
 func (e *extractor) dir(name string, header *tar.Header) error {
