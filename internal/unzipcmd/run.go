@@ -45,7 +45,7 @@ func Run(args []string, stdout, stderr io.Writer, version string) int {
 		stderr = stdout
 	}
 
-	if errors.Is(err, errNoExdir) {
+	if _, final := errors.AsType[exdirError](err); final {
 		fmt.Fprintf(stderr, "error:  %v\n", err)
 
 		return ExitUsage
