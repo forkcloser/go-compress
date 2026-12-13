@@ -46,7 +46,8 @@ func Track(reader io.Reader) *Source {
 
 func (s *Source) Read(p []byte) (int, error) {
 	n, err := s.reader.Read(p)
-	if err != nil && !errors.Is(err, io.EOF) {
+	// The end is io.EOF itself: an error that wraps it is a failure.
+	if err != nil && err != io.EOF {
 		s.mu.Lock()
 
 		if s.err == nil {
@@ -120,7 +121,8 @@ func TrackAt(reader io.ReaderAt) *SourceAt {
 // ReadAt reads from the source at off, remembering its first failure.
 func (s *SourceAt) ReadAt(p []byte, off int64) (int, error) {
 	n, err := s.reader.ReadAt(p, off)
-	if err != nil && !errors.Is(err, io.EOF) {
+	// The end is io.EOF itself: an error that wraps it is a failure.
+	if err != nil && err != io.EOF {
 		s.mu.Lock()
 
 		if s.err == nil {
@@ -166,6 +168,7 @@ func ReaderAt(
 // classifier names a decoder's error against its source's failure.
 type classifier interface {
 	Classify(err error) error
+	Failure() error
 }
 
 // NewReader wraps a decoder built over source: its Read and Close errors are
@@ -189,8 +192,19 @@ func (r *reader) Read(p []byte) (int, error) {
 	}
 
 	n, err := r.decoder.Read(p)
-	if err == nil || errors.Is(err, io.EOF) {
-		return n, err //nolint:wrapcheck // nil or io.EOF
+	if err == nil {
+		return n, nil
+	}
+
+	// The end is io.EOF itself: an error that wraps it is a failure.
+	if err == io.EOF {
+		// A decoder may take its source's failure for the end of its
+		// stream: the end is the source's to say.
+		if failed := r.source.Failure(); failed != nil {
+			return n, fmt.Errorf("%w: %w", ErrSource, failed)
+		}
+
+		return n, io.EOF
 	}
 
 	// A Read that Close cut short says that, not what its decoder made of
