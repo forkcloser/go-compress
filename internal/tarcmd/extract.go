@@ -122,7 +122,7 @@ func (e *extractor) entry(reader *tar.Reader, header *tar.Header) {
 	switch header.Typeflag {
 	case tar.TypeDir:
 		err = e.dir(name, header)
-	case tar.TypeReg, tar.TypeGNUSparse:
+	case tar.TypeReg, tar.TypeGNUSparse, tar.TypeCont:
 		err = e.file(reader, name, header)
 	case tar.TypeSymlink:
 		err = e.symlink(name, header)
