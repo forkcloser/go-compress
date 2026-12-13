@@ -428,6 +428,15 @@ func (e *extractor) dir(name string, header *tar.Header) error {
 		return err
 	}
 
+	// What stands at its name and is not a directory goes, a symbolic
+	// link to a directory too: MkdirAll would take the link for one, and
+	// the entry would be extracted into what it points to.
+	if info, err := e.root.Lstat(name); err == nil && !info.IsDir() {
+		if err := e.root.Remove(name); err != nil {
+			return fmt.Errorf("Cannot mkdir: %w", errReason(err))
+		}
+	}
+
 	// With the owner's access, which it needs while it is filled and
 	// finishDirs takes back.
 	if err := e.root.MkdirAll(name, perm(header)|constants.OwnerAccess); err != nil {
