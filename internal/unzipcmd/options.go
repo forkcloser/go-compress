@@ -35,10 +35,14 @@ type options struct {
 }
 
 // parse reads the options and operands, which interleave: the first operand
-// is the archive, the rest are members, or excludes once -x was seen.
+// is the archive, the rest are members, or excludes once -x was seen. It
+// reads to the end whatever it refuses, and its error is the first: where
+// the error is said depends on an option that may follow it.
 func parse(args []string) (*options, error) {
 	opts := &options{}
 	excluding := false
+
+	var refused error
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -47,12 +51,10 @@ func parse(args []string) (*options, error) {
 		case arg == "--help":
 			opts.help = true
 		case strings.HasPrefix(arg, "--"):
-			return nil, fmt.Errorf("%w -- '%s'", errUsage, arg)
+			refused = first(refused, fmt.Errorf("%w -- '%s'", errUsage, arg))
 		case len(arg) > 1 && arg[0] == '-':
 			consumed, err := opts.cluster(arg[1:], args[i+1:], &excluding)
-			if err != nil {
-				return nil, err
-			}
+			refused = first(refused, err)
 
 			i += consumed
 		case opts.archive == "":
@@ -64,13 +66,24 @@ func parse(args []string) (*options, error) {
 		}
 	}
 
-	return opts, nil
+	return opts, refused
+}
+
+// first is the refusal to report: the earlier one.
+func first(earlier, later error) error {
+	if earlier != nil {
+		return earlier
+	}
+
+	return later
 }
 
 // cluster applies a run of short options; -d takes the rest of the cluster
 // or the next word as the directory, and the result is how many following
-// words were consumed.
+// words were consumed, with the first letter refused.
 func (o *options) cluster(letters string, following []string, excluding *bool) (int, error) {
+	var refused error
+
 	for i, letter := range letters {
 		switch letter {
 		case 'q':
@@ -95,22 +108,22 @@ func (o *options) cluster(letters string, following []string, excluding *bool) (
 			if rest := letters[i+1:]; rest != "" {
 				o.exdir = rest
 
-				return 0, nil
+				return 0, refused
 			}
 
 			if len(following) == 0 {
-				return 0, fmt.Errorf("%w: -d requires a directory", errUsage)
+				return 0, first(refused, fmt.Errorf("%w: -d requires a directory", errUsage))
 			}
 
 			o.exdir = following[0]
 
-			return 1, nil
+			return 1, refused
 		default:
-			return 0, fmt.Errorf("%w -- '%c'", errUsage, letter)
+			refused = first(refused, fmt.Errorf("%w -- '%c'", errUsage, letter))
 		}
 	}
 
-	return 0, nil
+	return 0, refused
 }
 
 // match is Info-ZIP's wildcard match: "*" is any run of characters, "/"

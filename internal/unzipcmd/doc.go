@@ -18,7 +18,8 @@
 // an entry is damaged, 5 when one is encrypted, 9 when the archive cannot be
 // found or read, 10 for a usage error, 11 when a member pattern matched
 // nothing or the patterns and excludes left no member to work on, 81 when an
-// entry's method is not supported. Diagnostics go to standard error; what -t
-// finds in the archive, its cautions included, goes to standard output with
+// entry's method is not supported. Diagnostics go to standard error, but
+// under -t: what is wrong with the command line or the archive, and what
+// the test finds, its cautions included, goes to standard output with
 // the rest of its lines, as Info-ZIP's does.
 package unzipcmd
