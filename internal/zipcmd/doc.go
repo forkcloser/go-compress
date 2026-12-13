@@ -16,7 +16,9 @@
 // to a directory, but for one that leads back to a directory it is under,
 // which is stored as an entry and reported, where Info-ZIP walks it for as
 // deep as the system resolves the path. A FIFO or a device is never opened:
-// it is skipped with a warning. A file that deflate does not shrink is
+// it is skipped with a warning. Under -r a directory that cannot be read is
+// stored as its entry and reported, and the status is 18, where Info-ZIP
+// says nothing of it and ends 0. A file that deflate does not shrink is
 // deflated all the same, where Info-ZIP would store it. Anything else is a
 // usage error.
 //
