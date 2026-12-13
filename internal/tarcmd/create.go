@@ -27,9 +27,9 @@ type creator struct {
 	stderr  io.Writer
 	archive os.FileInfo // the file the archive is written to, nil when it is not a regular file
 
-	warnedLeadingSlash bool
-	failed             bool
-	changed            bool // a member changed while it was read: the archive is whole, and not the tree
+	removed map[string]bool // the prefixes member names lost, each said once
+	failed  bool
+	changed bool // a member changed while it was read: the archive is whole, and not the tree
 }
 
 // addMember archives one command-line member, or every name in its -T list.
@@ -88,15 +88,12 @@ func readList(file string, stdin io.Reader) ([]string, error) {
 }
 
 // add archives the member named name relative to dir, and what is under it
-// unless --no-recursion. The archive name is the name as given, slashes
-// forward, a leading slash removed with a warning the first time.
-//
-// Two names go down from here with every entry: given, the name as the
-// command line has it but for the slashes it ends with, which is what
-// --exclude matches and what a diagnostic says, and archiveName, the one
-// the archive gets.
+// unless --no-recursion. given goes down from here with every entry: the
+// name as the command line has it, slashes forward, but for those it ends
+// with. It is what --exclude matches, what a diagnostic and -v say, and
+// what the name in the archive is made from.
 func (c *creator) add(dir, name string) error {
-	given, archiveName := filepath.ToSlash(name), c.archiveName(name)
+	given := filepath.ToSlash(name)
 	for len(given) > 1 && strings.HasSuffix(given, "/") {
 		given = given[:len(given)-1]
 	}
@@ -119,51 +116,81 @@ func (c *creator) add(dir, name string) error {
 		return nil
 	}
 
-	return c.addPath(fsPath, given, archiveName, info)
+	return c.addPath(fsPath, given, info)
 }
 
 // within names an entry of the directory given names: the root is the one
-// name that ends with a slash.
+// name that ends with a slash. Not path.Join: it would clean "./sub" to
+// "sub" and "l/../sub" to "sub", and a name is kept as the member was given.
 func within(given, entry string) string {
 	return strings.TrimSuffix(given, "/") + "/" + entry
 }
 
-// archiveName turns a command-line name into the member name: forward
-// slashes, no leading slash, no trailing slash (the directory entry adds its
-// own), "." kept as given so a tree archived as "." is "./…". Under -P the
-// name is kept as given, its leading slash and ".." included.
-func (c *creator) archiveName(name string) string {
-	archiveName := filepath.ToSlash(name)
-
+// memberName is the name an entry gets in the archive, GNU tar's safer
+// suffix of the name given: what follows its last ".." element and the
+// slashes after that, or its leading slashes, and "." when nothing does.
+// Each prefix removed is said once. Under -P the name is as given.
+func (c *creator) memberName(given string) string {
 	if c.opts.absoluteNames {
-		if trimmed := strings.TrimSuffix(archiveName, "/"); trimmed != "" {
-			return trimmed
-		}
-
-		return archiveName
+		return given
 	}
 
-	if strings.HasPrefix(archiveName, "/") {
-		if !c.warnedLeadingSlash {
-			c.warnedLeadingSlash = true
-
-			fmt.Fprintln(c.stderr, "tar: Removing leading `/' from member names")
+	prefix := given[:unsafePrefix(given)]
+	if prefix != "" && !c.removed[prefix] {
+		if c.removed == nil {
+			c.removed = map[string]bool{}
 		}
 
-		archiveName = strings.TrimLeft(archiveName, "/")
+		c.removed[prefix] = true
+
+		fmt.Fprintf(c.stderr, "tar: Removing leading `%s' from member names\n", prefix)
 	}
 
-	if archiveName == "" {
+	if prefix == given {
 		return "."
 	}
 
-	return strings.TrimSuffix(archiveName, "/")
+	return given[len(prefix):]
+}
+
+// slashed is a directory's name: it ends with a slash, the root's own.
+func slashed(name string) string {
+	if strings.HasSuffix(name, "/") {
+		return name
+	}
+
+	return name + "/"
+}
+
+// unsafePrefix is the length of what a member name loses of name: through
+// its last ".." element, and the slashes that follow.
+func unsafePrefix(name string) int {
+	prefix := 0
+
+	for element := 0; element < len(name); {
+		if rest := name[element:]; rest == ".." || strings.HasPrefix(rest, "../") {
+			prefix = element + len("..")
+		}
+
+		slash := strings.IndexByte(name[element:], '/')
+		if slash < 0 {
+			break
+		}
+
+		element += slash + 1
+	}
+
+	for prefix < len(name) && name[prefix] == '/' {
+		prefix++
+	}
+
+	return prefix
 }
 
 // addPath archives one path with the name it gets, then its children for a
 // directory. The entry's own error ends the entry, not the run.
-func (c *creator) addPath(fsPath, given, archiveName string, info os.FileInfo) error {
-	header, err := c.header(fsPath, given, archiveName, info)
+func (c *creator) addPath(fsPath, given string, info os.FileInfo) error {
+	header, err := c.header(fsPath, given, info)
 	if err != nil {
 		c.reportf("%s: %v", given, err)
 
@@ -197,7 +224,7 @@ func (c *creator) addPath(fsPath, given, archiveName string, info os.FileInfo) e
 		return nil
 	}
 
-	return c.addChildren(fsPath, given, archiveName)
+	return c.addChildren(fsPath, given)
 }
 
 // write puts one entry in the archive: its header, then its content. A
@@ -217,7 +244,12 @@ func (c *creator) write(given string, header *tar.Header, content *os.File, info
 	}
 
 	if c.opts.verbose {
-		fmt.Fprintln(c.verbose, header.Name)
+		shown := given
+		if info.IsDir() {
+			shown = slashed(given)
+		}
+
+		fmt.Fprintln(c.verbose, shown)
 	}
 
 	if content == nil {
@@ -229,7 +261,7 @@ func (c *creator) write(given string, header *tar.Header, content *os.File, info
 
 // addChildren archives a directory's entries, in the directory's order or
 // sorted by name under --sort=name.
-func (c *creator) addChildren(fsPath, given, archiveName string) error {
+func (c *creator) addChildren(fsPath, given string) error {
 	dir, err := xos.Open(fsPath)
 	if err != nil {
 		c.reportf("%s: Cannot open: %v", given, errReason(err))
@@ -253,9 +285,6 @@ func (c *creator) addChildren(fsPath, given, archiveName string) error {
 
 	for _, entry := range entries {
 		childPath := under(fsPath, entry.Name())
-		// Not path.Join: it would clean "./sub" to "sub", and the names are
-		// kept as the member was given.
-		childName := archiveName + "/" + entry.Name()
 
 		child := within(given, entry.Name())
 		if excluded(c.opts.excludes, child) {
@@ -269,7 +298,7 @@ func (c *creator) addChildren(fsPath, given, archiveName string) error {
 			continue
 		}
 
-		if err := c.addPath(childPath, child, childName, info); err != nil {
+		if err := c.addPath(childPath, child, info); err != nil {
 			return err
 		}
 	}
@@ -322,7 +351,7 @@ func (c *creator) archived(given string, entries []os.DirEntry) []string {
 // header builds the entry for one path: the file's own metadata, then the
 // options' overrides. A socket has no entry and is nil, and so is the
 // archive itself, met in the tree it is written in.
-func (c *creator) header(fsPath, given, archiveName string, info os.FileInfo) (*tar.Header, error) {
+func (c *creator) header(fsPath, given string, info os.FileInfo) (*tar.Header, error) {
 	if info.Mode()&os.ModeSocket != 0 {
 		fmt.Fprintf(c.stderr, "tar: %s: socket ignored\n", given)
 
@@ -352,9 +381,9 @@ func (c *creator) header(fsPath, given, archiveName string, info os.FileInfo) (*
 		return nil, err //nolint:wrapcheck // the message names the entry already
 	}
 
-	header.Name = archiveName
+	header.Name = c.memberName(given)
 	if info.IsDir() {
-		header.Name += "/"
+		header.Name = slashed(header.Name)
 	}
 
 	// Access and change times are neither in ustar nor reproducible; a
