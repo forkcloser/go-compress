@@ -142,7 +142,14 @@ func open(archive string, stdout, stderr io.Writer, quiet bool) (string, *zip.Re
 	}
 
 	if err != nil {
-		fmt.Fprintf(stdout, "Archive:  %s\n", name)
+		// Not announced, it is named with what is wrong with it, and never
+		// on the stream a pipe keeps for the members.
+		if quiet {
+			fmt.Fprintf(stderr, "[%s]\n", name)
+		} else {
+			fmt.Fprintf(stdout, "Archive:  %s\n", name)
+		}
+
 		fmt.Fprintf(stderr, "  End-of-central-directory signature not found.  Either this file is not\n"+
 			"  a zipfile, or it constitutes one disk of a multi-part archive.\n"+
 			"unzip:  cannot find zipfile directory in %s (%v).\n", name, err)
