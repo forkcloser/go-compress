@@ -11,9 +11,15 @@ import (
 
 // list is -l: Info-ZIP's short listing, each entry's time in the zone of
 // whoever lists it; one with the DOS fields alone has no other zone, and
-// reads as stored, a date no calendar has too.
-func list(files []*zip.File, stdout io.Writer) int {
-	fmt.Fprint(stdout, "  Length      Date    Time    Name\n---------  ---------- -----   ----\n")
+// reads as stored, a date no calendar has too. Asked to be quieter, it is
+// the entries' lines alone, without the heading and the totals.
+func list(files []*zip.File, stdout io.Writer, quieter bool) int {
+	around := stdout
+	if quieter {
+		around = io.Discard
+	}
+
+	fmt.Fprint(around, "  Length      Date    Time    Name\n---------  ---------- -----   ----\n")
 
 	var total uint64
 
@@ -33,8 +39,8 @@ func list(files []*zip.File, stdout io.Writer) int {
 			shown.Month, shown.Day, shown.Year, shown.Hour, shown.Minute, file.Name)
 	}
 
-	fmt.Fprint(stdout, "---------                     -------\n")
-	fmt.Fprintf(stdout, "%9d                     %d file%s\n", total, len(files), plural(len(files)))
+	fmt.Fprint(around, "---------                     -------\n")
+	fmt.Fprintf(around, "%9d                     %d file%s\n", total, len(files), plural(len(files)))
 
 	return ExitOK
 }
@@ -43,10 +49,18 @@ func list(files []*zip.File, stdout io.Writer) int {
 // entry skipped for its method is no error: it is counted apart from the
 // entries tested, and the status says so once nothing worse did. A pattern
 // that matched nothing is an error here, in the summary's words; left is
-// the status when the patterns and excludes left nothing to test.
-func test(name string, files []*zip.File, unmatched []string, left int, stdout io.Writer, quiet bool) int {
+// the status when the patterns and excludes left nothing to test. Asked to
+// be quieter, a test says what is wrong and no summary: the status is the
+// same.
+func test(opts *options, name string, files []*zip.File, unmatched []string, left int, stdout io.Writer) int {
 	status := ExitOK
 	tested, unsupported := 0, 0
+	quiet := opts.quiet
+
+	summary := stdout
+	if opts.quieter {
+		summary = io.Discard
+	}
 
 	for _, file := range files {
 		err := discard(file)
@@ -78,21 +92,21 @@ func test(name string, files []*zip.File, unmatched []string, left int, stdout i
 
 	switch {
 	case status == ExitOK && left != ExitOK:
-		fmt.Fprintf(stdout, "Caution:  zero files tested in %s.\n", name)
+		fmt.Fprintf(summary, "Caution:  zero files tested in %s.\n", name)
 
 		status = left
 	case status != ExitOK:
-		fmt.Fprintf(stdout, "At least one error was detected in %s.\n", name)
+		fmt.Fprintf(summary, "At least one error was detected in %s.\n", name)
 	case unsupported == 0:
-		fmt.Fprintf(stdout, "No errors detected in compressed data of %s.\n", name)
+		fmt.Fprintf(summary, "No errors detected in compressed data of %s.\n", name)
 	case tested == 0:
-		fmt.Fprintf(stdout, "Caution:  zero files tested in %s.\n", name)
+		fmt.Fprintf(summary, "Caution:  zero files tested in %s.\n", name)
 	default:
-		fmt.Fprintf(stdout, "No errors detected in %s for the %d file%s tested.\n", name, tested, plural(tested))
+		fmt.Fprintf(summary, "No errors detected in %s for the %d file%s tested.\n", name, tested, plural(tested))
 	}
 
 	if unsupported > 0 {
-		fmt.Fprintf(stdout, "%d file%s skipped because of unsupported compression or encoding.\n",
+		fmt.Fprintf(summary, "%d file%s skipped because of unsupported compression or encoding.\n",
 			unsupported, plural(unsupported))
 
 		status = worse(status, ExitUnsupported)
