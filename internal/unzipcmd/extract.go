@@ -168,11 +168,19 @@ func (e *extractor) entry(file *zip.File) {
 
 // memberName is where an entry lands: leading slashes and ".." components
 // dropped, each with Info-ZIP's warning, the base name alone under -j; an
-// empty result is nothing to extract.
+// empty result is nothing to extract, and an error when the slashes were
+// all of the name.
 func (e *extractor) memberName(raw string) (string, bool) {
 	name := strings.TrimLeft(raw, "/")
 	if name != raw {
 		e.warnf("warning:  stripped absolute path spec from %s", raw)
+	}
+
+	// Info-ZIP's words for a name it has nothing of to convert.
+	if name == "" {
+		e.errorf("mapname:  conversion of  failed")
+
+		return "", false
 	}
 
 	if e.opts.junk {
