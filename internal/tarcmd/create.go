@@ -173,24 +173,8 @@ func (c *creator) addPath(fsPath, archiveName string, info os.FileInfo) error {
 		defer func() { _ = content.Close() }() // read-only: a close error carries nothing
 	}
 
-	if c.opts.verbose {
-		fmt.Fprintln(c.verbose, header.Name)
-	}
-
-	if err := c.writer.WriteHeader(header); err != nil {
-		if errors.Is(err, tar.ErrFieldTooLong) {
-			c.reportf("%s: file name is too long (max 100); not dumped", archiveName)
-
-			return nil
-		}
-
+	if err := c.write(archiveName, header, content, info); err != nil {
 		return fmt.Errorf("%s: %w", archiveName, err)
-	}
-
-	if content != nil {
-		if err := c.copyContent(content, header, info); err != nil {
-			return fmt.Errorf("%s: %w", archiveName, err)
-		}
 	}
 
 	if !info.IsDir() || c.opts.noRecursion {
@@ -198,6 +182,33 @@ func (c *creator) addPath(fsPath, archiveName string, info os.FileInfo) error {
 	}
 
 	return c.addChildren(fsPath, archiveName)
+}
+
+// write puts one entry in the archive: its header, then its content. A
+// header the format cannot carry is the entry's own error, reported, and
+// the run goes on: archive/tar refuses it before it writes a byte of it and
+// takes the next one, where an error of the archive stays with the writer,
+// which is what Flush tells.
+func (c *creator) write(archiveName string, header *tar.Header, content *os.File, info os.FileInfo) error {
+	if err := c.writer.WriteHeader(header); err != nil {
+		if c.writer.Flush() != nil {
+			return err //nolint:wrapcheck // named by the caller
+		}
+
+		c.reportf("%s: %s; not dumped", archiveName, strings.TrimPrefix(err.Error(), "archive/tar: "))
+
+		return nil
+	}
+
+	if c.opts.verbose {
+		fmt.Fprintln(c.verbose, header.Name)
+	}
+
+	if content == nil {
+		return nil
+	}
+
+	return c.copyContent(content, header, info)
 }
 
 // addChildren archives a directory's entries, in the directory's order or

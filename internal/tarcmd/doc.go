@@ -19,6 +19,10 @@
 // one no entry carries is reported and the status is 2. A sparse member is
 // extracted with its holes left as holes.
 //
+// A member the format cannot carry is reported and left out, and the run
+// goes on: under --format=ustar, a name that is not ASCII or is too long to
+// split, and an owner or a group too large for its field.
+//
 // Exit status is GNU's: 0, 1 when a file or a directory changed while it
 // was archived (it is reported, and the archive is whole), 2 after any
 // error (a fatal one stops the run, a per-member one is reported and the
