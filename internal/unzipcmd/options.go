@@ -127,30 +127,138 @@ func (o *options) cluster(letters string, following []string, excluding *bool) (
 }
 
 // match is Info-ZIP's wildcard match: "*" is any run of characters, "/"
-// included, "?" any one character. Only the last "*" is ever taken back,
-// one character further each time: an earlier one already holds the
-// shortest run that lets the pattern get this far, and a longer one opens
-// nothing the last cannot reach. Trying every "*" again costs the name's
-// length to the power of their number, on a name the archive chooses.
+// included, "?" any one character, "[...]" one of a list, and a backslash
+// makes the next character itself. A pattern with a bracket that nothing
+// closes, or that ends on a backslash, matches no name. Only the last "*"
+// is ever taken back, one character further each time: an earlier one
+// already holds the shortest run that lets the pattern get this far, and a
+// longer one opens nothing the last cannot reach. Trying every "*" again
+// costs the name's length to the power of their number, on a name the
+// archive chooses.
 func match(pattern, name string) bool {
+	for index := 0; index < len(pattern); {
+		next, wellFormed := element(pattern, index)
+		if !wellFormed {
+			return false
+		}
+
+		index = next
+	}
+
 	inPattern, inName := 0, 0
 	star, resume := -1, 0
 
 	for inName < len(name) {
-		switch {
-		case inPattern < len(pattern) && pattern[inPattern] == '*':
+		if inPattern < len(pattern) && pattern[inPattern] == '*' {
 			star, resume = inPattern, inName
 			inPattern++
-		case inPattern < len(pattern) && (pattern[inPattern] == '?' || pattern[inPattern] == name[inName]):
-			inPattern++
-			inName++
-		case star >= 0:
-			resume++
-			inPattern, inName = star+1, resume
-		default:
+
+			continue
+		}
+
+		if inPattern < len(pattern) {
+			if next, _ := element(pattern, inPattern); takes(pattern[inPattern:next], name[inName]) {
+				inPattern = next
+				inName++
+
+				continue
+			}
+		}
+
+		if star < 0 {
 			return false
 		}
+
+		resume++
+		inPattern, inName = star+1, resume
 	}
 
 	return strings.Trim(pattern[inPattern:], "*") == ""
+}
+
+// element is where the pattern's element at a given place ends: one
+// character, a backslash and the character it makes literal, or a bracket
+// list to its closing bracket, which a backslash before it does not close.
+// It is not one when the backslash is the pattern's last character, or when
+// nothing closes the list.
+func element(pattern string, index int) (next int, wellFormed bool) {
+	switch pattern[index] {
+	case '\\':
+		return index + 2, index+1 < len(pattern)
+	case '[':
+		escaped := false
+
+		for end := index + 1; end < len(pattern); end++ {
+			switch {
+			case escaped:
+				escaped = false
+			case pattern[end] == '\\':
+				escaped = true
+			case pattern[end] == ']':
+				return end + 1, true
+			}
+		}
+
+		return len(pattern), false
+	default:
+		return index + 1, true
+	}
+}
+
+// takes reports whether an element other than "*" takes the character.
+func takes(element string, char byte) bool {
+	switch element[0] {
+	case '?':
+		return true
+	case '\\':
+		return element[1] == char
+	case '[':
+		list := element[1 : len(element)-1]
+		if list != "" && (list[0] == '!' || list[0] == '^') {
+			return !listed(list[1:], char)
+		}
+
+		return listed(list, char)
+	default:
+		return element[0] == char
+	}
+}
+
+// listed reports whether a bracket list names the character, as Info-ZIP
+// reads one: a character, or two with a dash between them for every one
+// from the first to the second, a backslash making the next a character
+// and no more. A dash is one where it is first. A character before a dash
+// is the start of a range and nothing by itself: a dash that ends the list
+// leaves it, and the dash, naming nothing.
+func listed(list string, char byte) bool {
+	var from byte
+
+	literal := list != "" && list[0] == '-'
+
+	for i := range len(list) {
+		switch {
+		case !literal && list[i] == '\\':
+			literal = true
+		case !literal && list[i] == '-':
+			from = list[i-1]
+		default:
+			if (i+1 == len(list) || list[i+1] != '-') && within(from, list[i], char) {
+				return true
+			}
+
+			from, literal = 0, false
+		}
+	}
+
+	return false
+}
+
+// within reports whether the character is one of a range, or the one
+// character that stands alone when the range has no start.
+func within(from, to, char byte) bool {
+	if from == 0 {
+		from = to
+	}
+
+	return from <= char && char <= to
 }

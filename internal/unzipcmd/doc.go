@@ -6,7 +6,9 @@
 // extracts the archive, or the members named, under dir or the current
 // directory, through an os.Root so that no entry, however named or linked,
 // lands outside it. Options: -q, -o, -n, -d, -l, -t, -p, -j, -x, -h. Member
-// patterns take "*" and "?", "*" matching across "/" as Info-ZIP's does.
+// patterns take "*", "?", a bracket list ("[a-f]", "[!abc]") and a backslash
+// that makes the next character itself, "*" matching across "/", as
+// Info-ZIP's do.
 // Anything else is a usage error. Without -o or -n, a file that exists is
 // left alone and reported, where Info-ZIP would ask; with both, -n is the
 // one and -o is ignored, with Info-ZIP's caution. An entry that cannot be
