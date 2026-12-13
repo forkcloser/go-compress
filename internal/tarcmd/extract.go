@@ -134,7 +134,13 @@ func (e *extractor) entry(reader *tar.Reader, header *tar.Header) error {
 	}
 
 	if name == "" {
-		return nil // the archive's own root, destDir itself
+		// The directory extracted into, "./" in the archive: a directory
+		// as any other. Nothing else has that name to take.
+		if header.Typeflag != tar.TypeDir {
+			return nil
+		}
+
+		name = "."
 	}
 
 	var err error
@@ -224,11 +230,18 @@ func (e *extractor) memberName(archiveName string, isDir bool) (string, bool) {
 		elements = append(elements, element)
 	}
 
-	if len(elements) < e.opts.stripComponents {
+	strip := e.opts.stripComponents
+	if strip == 0 {
+		return path.Join(elements...), true
+	}
+
+	// A name stripped to nothing is no name, where "./" with nothing to
+	// strip is the directory extracted into.
+	if len(elements) <= strip {
 		return "", false
 	}
 
-	return path.Join(elements[e.opts.stripComponents:]...), true
+	return path.Join(elements[strip:]...), true
 }
 
 // absoluteName is memberName under -P: GNU tar's --absolute-names, which
