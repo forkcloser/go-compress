@@ -301,6 +301,13 @@ func openReader(wrap compression, program string, zstdWindow uint64, reader io.R
 	return nil, fmt.Errorf("%w: %d", errUnknownCompression, wrap)
 }
 
+// isEOF is whether err is io.EOF itself: the end of what was being read.
+// Never errors.Is: an error that wraps io.EOF is its reader's failure, and
+// taken for the end it makes a whole archive of the part that was read.
+func isEOF(err error) bool {
+	return err == io.EOF //nolint:errorlint // by identity, as above
+}
+
 var (
 	errUnexpectedEOF = errors.New("Unexpected EOF in archive")
 	errNotAnArchive  = errors.New("This does not look like a tar archive")

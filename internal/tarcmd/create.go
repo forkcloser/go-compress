@@ -381,7 +381,7 @@ func (c *creator) header(fsPath, archiveName string, info os.FileInfo) (*tar.Hea
 // header was built from once it is read.
 func (c *creator) copyContent(f *os.File, header *tar.Header, info os.FileInfo) error {
 	copied, err := io.CopyN(c.writer, f, header.Size)
-	if err != nil && !errors.Is(err, io.EOF) {
+	if err != nil && !isEOF(err) {
 		return fmt.Errorf("Cannot write: %w", errReason(err))
 	}
 

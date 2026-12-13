@@ -2,7 +2,6 @@ package tarcmd
 
 import (
 	"archive/tar"
-	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -27,7 +26,7 @@ func (l *lister) list(reader *tar.Reader) error {
 
 	for first := true; ; first = false {
 		header, err := reader.Next()
-		if errors.Is(err, io.EOF) {
+		if isEOF(err) {
 			break
 		}
 
