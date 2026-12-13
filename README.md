@@ -48,7 +48,9 @@ actions/cache use, and refuses anything else as a usage error rather than
 guessing.
 
 - **tar**: `-c`, `-x`, `-t`; `-f`, `-C`, `-v`, `-T`, `-p`, `-m`, `-P`; `-z`,
-  `-J`, `-j` (reading only), `--zstd`, `--lz4`, `-a`, `-I`
+  `-J`, `-j` (reading only), `--zstd`, `--lz4`, `-a` (a name whose suffix
+  asks for bzip2, compress, lzip, lzma or lzop is refused: none is written
+  here), `-I`
   (`--use-compress-program`); `--strip-components`, `--no-same-owner`,
   `--no-same-permissions`, `--format`, `--posix`, `--owner`, `--group`,
   `--numeric-owner`, `--mtime`, `--sort`, `--no-recursion`, `--exclude`,

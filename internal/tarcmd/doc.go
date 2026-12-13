@@ -33,4 +33,9 @@
 // error (a fatal one stops the run, a per-member one is reported and the
 // run goes on); and 64 for a usage error.
 // Diagnostics go to standard error prefixed "tar: ".
+//
+// An archive is written plain, or in gzip, xz, zstd or lz4. bzip2 is read
+// and not written: on --create, -j, and under -a a name with a suffix GNU
+// tar gives to bzip2, compress, lzip, lzma or lzop, are usage errors,
+// raised before the archive is opened.
 package tarcmd

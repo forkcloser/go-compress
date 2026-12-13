@@ -565,6 +565,25 @@ func (o *options) addMember(name string) {
 	o.members = append(o.members, member{dir: o.dir, name: name})
 }
 
+// written refuses an archive in a compression tar reads or knows the name
+// of and does not write: before the archive's file is opened, which empties
+// it.
+func (o *options) written() error {
+	if createWrap(o) == compressBzip2 {
+		return usage("bzip2 compression is not supported")
+	}
+
+	if o.compression != compressAuto || !o.autoCompress {
+		return nil
+	}
+
+	if kind := notWritten(o.archive); kind != "" {
+		return usage("%s: %s compression is not supported", o.archive, kind)
+	}
+
+	return nil
+}
+
 // finish checks what the options together must satisfy.
 func (o *options) finish() (*options, error) {
 	if o.help || o.version {
@@ -573,6 +592,12 @@ func (o *options) finish() (*options, error) {
 
 	if o.mode == modeNone {
 		return nil, usage("You must specify one of the '-Acdtrux', '--delete' or '--test-label' options")
+	}
+
+	if o.mode == modeCreate {
+		if err := o.written(); err != nil {
+			return nil, err
+		}
 	}
 
 	if o.mode == modeCreate && len(o.members) == 0 {
