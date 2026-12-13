@@ -17,6 +17,7 @@ import (
 	"github.com/forkcloser/go-compress/gzip"
 	"github.com/forkcloser/go-compress/internal/codec"
 	"github.com/forkcloser/go-compress/internal/constants"
+	"github.com/forkcloser/go-compress/internal/gzipfile"
 	"github.com/forkcloser/go-compress/lz4"
 	"github.com/forkcloser/go-compress/xz"
 	"github.com/forkcloser/go-compress/zstd"
@@ -91,7 +92,7 @@ func (p *programWriter) Close() error {
 }
 
 // programReader reads the archive through an external decompressor; Close
-// drains it and waits for it.
+// waits for it, and for that its output is read to the end first: finish.
 type programReader struct {
 	cmd    *exec.Cmd
 	output io.ReadCloser
@@ -102,8 +103,6 @@ func (p *programReader) Read(data []byte) (int, error) {
 }
 
 func (p *programReader) Close() error {
-	_, _ = io.Copy(io.Discard, p.output) // the rest of the stream: what is left unread is the archive's trailer
-
 	return waitProgram(p.cmd)
 }
 
@@ -280,9 +279,9 @@ func openReader(wrap compression, program string, zstdWindow uint64, reader io.R
 
 	switch wrap {
 	case compressNone, compressAuto:
-		return io.NopCloser(buffered), nil
+		return plain{buffered}, nil
 	case compressGzip:
-		return gzip.NewReader(buffered)
+		return codec.Reader(gzipMembers, buffered)
 	case compressXz:
 		return xz.NewReader(buffered)
 	case compressBzip2:
@@ -301,6 +300,30 @@ func openReader(wrap compression, program string, zstdWindow uint64, reader io.R
 	return nil, fmt.Errorf("%w: %d", errUnknownCompression, wrap)
 }
 
+// plain is the reader of an archive that is not compressed.
+type plain struct{ io.Reader }
+
+func (plain) Close() error { return nil }
+
+// finish ends the reading of an archive whose last entry was read: it reads
+// a compressed archive's stream to its end, and closes the reader. The
+// stream keeps its check after the archive's last block, and a decoder that
+// was not asked for it has checked nothing. Nothing after a plain archive's
+// end is the archive's.
+func finish(opts *options, reader io.ReadCloser) error {
+	if _, ok := reader.(plain); !ok {
+		if _, err := io.Copy(io.Discard, reader); err != nil {
+			return archiveError(archiveName(opts), false, err)
+		}
+	}
+
+	if err := reader.Close(); err != nil && !isEOF(err) {
+		return fmt.Errorf("%s: %w", archiveName(opts), err)
+	}
+
+	return nil
+}
+
 // isEOF is whether err is io.EOF itself: the end of what was being read.
 // Never errors.Is: an error that wraps io.EOF is its reader's failure, and
 // taken for the end it makes a whole archive of the part that was read.
@@ -308,10 +331,23 @@ func isEOF(err error) bool {
 	return err == io.EOF //nolint:errorlint // by identity, as above
 }
 
+// gzipMembers is the gzip decoder of an archive read: gzip's own reading of
+// a file, which takes zeros after the stream for padding, where the
+// library's takes them for a member that fails.
+func gzipMembers(r io.Reader) (io.ReadCloser, error) {
+	reader, err := gzipfile.NewReader(r, errTrailingGarbage)
+	if err != nil {
+		return nil, fmt.Errorf("gzip decoder: %w", err)
+	}
+
+	return codec.ReadAhead(reader), nil
+}
+
 var (
-	errUnexpectedEOF = errors.New("Unexpected EOF in archive")
-	errNotAnArchive  = errors.New("This does not look like a tar archive")
-	errInvalidHeader = errors.New("Invalid header in archive")
+	errTrailingGarbage = errors.New("trailing garbage")
+	errUnexpectedEOF   = errors.New("Unexpected EOF in archive")
+	errNotAnArchive    = errors.New("This does not look like a tar archive")
+	errInvalidHeader   = errors.New("Invalid header in archive")
 )
 
 // archiveError words an error of the archive's reader, as GNU tar does
