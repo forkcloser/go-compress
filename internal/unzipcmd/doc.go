@@ -14,6 +14,10 @@
 // method one there is no decompressor for, is skipped before anything in
 // its place is touched.
 //
+// A symbolic link is made once every entry is in place, as Info-ZIP makes
+// it; until then a file holds its target, so nothing is extracted through
+// a link the archive brought: an entry named through one is an error.
+//
 // Exit status is Info-ZIP's: 0, 1 after a warning (an entry skipped, an
 // archive without a member, which is that warning and nothing more), 2 when
 // an entry is damaged, 5 when one is encrypted, 9 when the archive cannot be
