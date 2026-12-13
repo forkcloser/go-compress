@@ -8,8 +8,9 @@ import (
 // selection is what --extract and --list take when members are named, on
 // the command line or in -T files: an entry whose name is one of them or
 // lies under one, as GNU tar matches member names by default (anchored, no
-// wildcards, a directory with everything under it). Names are compared
-// without their trailing slashes, so "dir/" and "dir" name the same member.
+// wildcards, a directory with everything under it). Names are unquoted, and
+// compared without their trailing slashes, so "dir/" and "dir" name the same
+// member.
 // With no names, every entry is taken.
 type selection struct {
 	names   []string
@@ -38,7 +39,7 @@ func newSelection(members []member, stdin io.Reader) (*selection, error) {
 
 	s := &selection{names: make([]string, len(names)), matched: make([]bool, len(names))}
 	for i, name := range names {
-		s.names[i] = strings.TrimRight(name, "/")
+		s.names[i] = strings.TrimRight(unquote(name), "/")
 	}
 
 	return s, nil
@@ -64,7 +65,7 @@ func (s *selection) take(archiveName string) bool {
 	return taken
 }
 
-// missing are the members no entry matched, as given.
+// missing are the members no entry matched.
 func (s *selection) missing() []string {
 	var out []string
 
