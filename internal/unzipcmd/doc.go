@@ -13,7 +13,8 @@
 // its method one there is no decompressor for, is skipped before anything
 // in its place is touched.
 //
-// Exit status is Info-ZIP's: 0, 1 after a warning (an entry skipped), 2 when
+// Exit status is Info-ZIP's: 0, 1 after a warning (an entry skipped, an
+// archive without a member, which is that warning and nothing more), 2 when
 // an entry is damaged, 5 when one is encrypted, 9 when the archive cannot be
 // found or read, 10 for a usage error, 11 when a member pattern matched
 // nothing or the patterns and excludes left no member to work on, 81 when an
