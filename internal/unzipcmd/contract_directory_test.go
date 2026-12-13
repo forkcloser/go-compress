@@ -43,7 +43,9 @@ func TestContractExistingDirectoryUntouched(t *testing.T) {
 		"  inflating: " + out + "/d/a.txt\n" +
 		"   creating: " + out + "/d/sub\n" +
 		" extracting: " + out + "/d/sub/b.txt\n" +
-		"    linking: " + out + "/d/link  -> a.txt\n"
+		"  inflating: " + out + "/d/link  -> a.txt\n" +
+		"finishing deferred symbolic links:\n" +
+		"  " + out + "/d/link -> a.txt\n"
 	if got := trimLines(stdout); got != want {
 		t.Errorf("stdout:\n%s\nwant:\n%s", got, want)
 	}

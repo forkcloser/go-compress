@@ -233,6 +233,9 @@ func extract(opts *options, files []*zip.File, stdout, stderr io.Writer) int {
 		run.entry(file)
 	}
 
+	// The links before the directories' times: making one changes its
+	// directory's.
+	run.finishLinks()
 	run.finishDirs()
 
 	return run.status

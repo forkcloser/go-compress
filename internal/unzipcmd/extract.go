@@ -18,6 +18,10 @@ import (
 )
 
 const (
+	// linkHolderPermissions is the mode of the file that stands for a
+	// link until the run's end.
+	linkHolderPermissions os.FileMode = 0o600
+
 	// linkTargetCap bounds a symbolic link's target read from the archive.
 	linkTargetCap = 64 * 1024
 
@@ -66,6 +70,16 @@ type extractor struct {
 	// dirs are the directories an entry created, in order, for the modes
 	// and times set once their content is in place.
 	dirs []dirEntry
+
+	// links are the symbolic links met, in order. Each is a file that holds
+	// its target until every entry is in place, as Info-ZIP keeps it: no
+	// entry is written through a link the archive brought.
+	links []linkEntry
+}
+
+type linkEntry struct {
+	name   string
+	target string
 }
 
 type dirEntry struct {
@@ -151,7 +165,8 @@ func (e *extractor) entry(file *zip.File) {
 		}
 
 		e.directory(name, file, mode)
-	case mode&fs.ModeSymlink != 0:
+	// A link with no target is none: Info-ZIP extracts the empty file.
+	case mode&fs.ModeSymlink != 0 && file.UncompressedSize64 > 0:
 		e.symlink(name, file)
 	default:
 		e.file(name, file, mode)
@@ -476,14 +491,88 @@ func (e *extractor) symlink(name string, file *zip.File) {
 		return
 	}
 
-	if err := e.root.Symlink(string(target), name); err != nil {
+	if err := e.hold(name, target); err != nil {
 		e.errorf("%s:  cannot create symbolic link: %v", e.display(name), reason(err))
 
 		return
 	}
 
+	e.links = append(e.links, linkEntry{name: name, target: string(target)})
+
 	if !e.opts.quiet {
-		fmt.Fprintf(e.stdout, "%11s: %s  -> %s\n", "linking", e.display(name), target)
+		// A stored link is announced as one; any other by its method.
+		announced := "linking"
+		if file.Method != zip.Store {
+			announced = verb(file)
+		}
+
+		fmt.Fprintf(e.stdout, "%11s: %-22s  -> %s \n", announced, e.display(name), target)
+	}
+}
+
+// hold writes the file that stands for a link until the run's end, its
+// target in it, the owner's alone.
+func (e *extractor) hold(name string, target []byte) error {
+	holder, err := e.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, linkHolderPermissions)
+	if err != nil {
+		return err //nolint:wrapcheck // worded by the caller
+	}
+
+	if _, err := holder.Write(target); err != nil {
+		_ = holder.Close()
+
+		return err //nolint:wrapcheck // worded by the caller
+	}
+
+	return holder.Close() //nolint:wrapcheck // worded by the caller
+}
+
+// held is whether the file left for a link is still that file, read as
+// Info-ZIP reads it: an entry of the same name extracted since, under -o,
+// took its place.
+func (e *extractor) held(link linkEntry) bool {
+	file, err := e.root.Open(link.name)
+	if err != nil {
+		return false
+	}
+
+	defer func() { _ = file.Close() }() // read-only: a close error carries nothing
+
+	// One byte more than the target: a longer file is another.
+	data, err := io.ReadAll(io.LimitReader(file, int64(len(link.target))+1))
+
+	return err == nil && string(data) == link.target
+}
+
+// finishLinks makes the links, every entry being in place, and lists them
+// as Info-ZIP does.
+func (e *extractor) finishLinks() {
+	if len(e.links) > 0 && !e.opts.quiet {
+		fmt.Fprint(e.stdout, "finishing deferred symbolic links:\n")
+	}
+
+	for _, link := range e.links {
+		// Said, and no more: under -o a later entry of the name is the one
+		// kept, as it is of any other name.
+		if !e.held(link) {
+			fmt.Fprintf(e.stderr, "warning:  deferred symlink (%s) failed:\n          invalid placeholder file\n",
+				e.display(link.name))
+
+			continue
+		}
+
+		if !e.opts.quiet {
+			fmt.Fprintf(e.stdout, "  %-22s -> %s\n", e.display(link.name), link.target)
+		}
+
+		err := e.root.Remove(link.name)
+		if err == nil {
+			err = e.root.Symlink(link.target, link.name)
+		}
+
+		if err != nil {
+			e.errorf("%s:  cannot create symbolic link: %v", e.display(link.name), reason(err))
+		}
 	}
 }
 

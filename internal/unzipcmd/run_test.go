@@ -183,7 +183,9 @@ func TestExtract(t *testing.T) {
 		"  inflating: " + out + "/d/a.txt",
 		"   creating: " + out + "/d/sub",
 		" extracting: " + out + "/d/sub/b.txt",
-		"    linking: " + out + "/d/link  -> a.txt",
+		"  inflating: " + out + "/d/link  -> a.txt",
+		"finishing deferred symbolic links:",
+		"  " + out + "/d/link -> a.txt",
 	}
 
 	var got []string
