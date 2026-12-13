@@ -107,6 +107,9 @@ func TestContractInteropGNUGzip(t *testing.T) {
 		}
 	}
 
+	words := func(dir string) { writeFile(t, filepath.Join(dir, "f.gz"), "plain text") }
+	cut := cutStream(t)
+
 	type scenario struct {
 		setup func(dir string)
 		args  []string
@@ -175,19 +178,43 @@ func TestContractInteropGNUGzip(t *testing.T) {
 			func(dir string) { writeFile(t, filepath.Join(dir, "f.gz"), "plain text") },
 			[]string{"-d", "f.gz"},
 		},
-		"suffix .GZ":             {packed("F.GZ"), []string{"-d", "F.GZ"}},
-		"suffix .tgz":            {packed("a.tgz"), []string{"-d", "a.tgz"}},
-		"suffix .TGZ":            {packed("a.TGZ"), []string{"-d", "a.TGZ"}},
-		"suffix .taz":            {packed("a.taz"), []string{"-d", "a.taz"}},
-		"suffix -gz":             {packed("a-gz"), []string{"-d", "a-gz"}},
-		"suffix _z":              {packed("a_z"), []string{"-d", "a_z"}},
-		"suffix .z":              {packed("a.z"), []string{"-d", "a.z"}},
-		"no suffix":              {packed("f.txt"), []string{"-d", "f.txt"}},
-		"the suffix alone":       {packed(".gz"), []string{"-d", ".gz"}},
-		"already suffixed":       {packed("f.gz"), []string{"f.gz"}},
-		"counterpart exists":     {func(dir string) { plain(dir); packed("f.gz")(dir) }, []string{"f"}},
-		"counterpart exists, -f": {func(dir string) { plain(dir); packed("f.gz")(dir) }, []string{"-f", "f"}},
-		"decompressed exists":    {func(dir string) { plain(dir); packed("f.gz")(dir) }, []string{"-d", "f.gz"}},
+		"suffix .GZ":         {packed("F.GZ"), []string{"-d", "F.GZ"}},
+		"suffix .tgz":        {packed("a.tgz"), []string{"-d", "a.tgz"}},
+		"suffix .TGZ":        {packed("a.TGZ"), []string{"-d", "a.TGZ"}},
+		"suffix .taz":        {packed("a.taz"), []string{"-d", "a.taz"}},
+		"suffix -gz":         {packed("a-gz"), []string{"-d", "a-gz"}},
+		"suffix _z":          {packed("a_z"), []string{"-d", "a_z"}},
+		"suffix .z":          {packed("a.z"), []string{"-d", "a.z"}},
+		"no suffix":          {packed("f.txt"), []string{"-d", "f.txt"}},
+		"the suffix alone":   {packed(".gz"), []string{"-d", ".gz"}},
+		"already suffixed":   {packed("f.gz"), []string{"f.gz"}},
+		"counterpart exists": {func(dir string) { plain(dir); packed("f.gz")(dir) }, []string{"f"}},
+		"counterpart exists, -f": {
+			func(dir string) { plain(dir); packed("f.gz")(dir) },
+			[]string{"-f", "f"},
+		},
+		"decompressed exists": {
+			func(dir string) { plain(dir); packed("f.gz")(dir) },
+			[]string{"-d", "f.gz"},
+		},
+		"decompressed exists, -f": {
+			func(dir string) { plain(dir); packed("f.gz")(dir) },
+			[]string{"-df", "f.gz"},
+		},
+		"not gzip, decompressed exists":     {func(dir string) { plain(dir); words(dir) }, []string{"-d", "f.gz"}},
+		"not gzip, decompressed exists, -f": {func(dir string) { plain(dir); words(dir) }, []string{"-df", "f.gz"}},
+		"empty, decompressed exists, -f": {
+			func(dir string) { plain(dir); writeFile(t, filepath.Join(dir, "f.gz"), "") },
+			[]string{"-df", "f.gz"},
+		},
+		"another method, decompressed exists, -f": {
+			func(dir string) { plain(dir); writeFile(t, filepath.Join(dir, "f.gz"), "\x1f\x8band words after it\n") },
+			[]string{"-df", "f.gz"},
+		},
+		"cut past its first bytes, decompressed exists, -f": {
+			func(dir string) { plain(dir); writeFile(t, filepath.Join(dir, "f.gz"), cut) },
+			[]string{"-df", "f.gz"},
+		},
 		"a symbolic link": {
 			func(dir string) { plain(dir); _ = os.Symlink("f", filepath.Join(dir, "s")) },
 			[]string{"s"},
