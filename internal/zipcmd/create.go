@@ -115,6 +115,13 @@ func (c *creator) run() int {
 		return c.write(c.stdout, nil, entries)
 	}
 
+	return c.toFile(target, entries)
+}
+
+// toFile is the run for an archive on disk, in Info-ZIP's order: the
+// archive there is read, then what there is to do is found, and only then
+// is the archive asked whether it may be written.
+func (c *creator) toFile(target string, entries []entry) int {
 	existing, err := openExisting(target)
 	if errors.Is(err, errStructure) {
 		return c.errorf(ExitStructure, "%v (%s)", errStructure, target)
@@ -124,19 +131,41 @@ func (c *creator) run() int {
 		return c.ioErrorf(ExitCreate, err, "Could not create output file (%s)", target)
 	}
 
-	if existing != nil {
-		defer func() { _ = existing.Close() }()
-	}
-
-	if len(entries) == 0 {
-		if existing != nil && c.opts.latestTime {
-			return c.touch(target, existing)
+	if existing == nil {
+		if len(entries) == 0 {
+			return c.errorf(ExitNothing, "Nothing to do! (%s)", target)
 		}
 
+		return c.writeFile(target, nil, entries)
+	}
+
+	defer func() { _ = existing.Close() }()
+
+	if len(entries) == 0 && !c.opts.latestTime {
 		return c.errorf(ExitNothing, "Nothing to do! (%s)", target)
 	}
 
+	if err := writable(target); err != nil {
+		return c.ioErrorf(ExitCreate, err, "Could not create output file (%s)", target)
+	}
+
+	if len(entries) == 0 {
+		return c.touch(target, existing)
+	}
+
 	return c.writeFile(target, existing, entries)
+}
+
+// writable asks the system whether the archive itself may be written. The
+// update never asks it otherwise: it renames a new file over the archive,
+// which is the directory's to allow, whatever the archive's mode says.
+func writable(target string) error {
+	file, err := xos.OpenFile(target, os.O_WRONLY, 0)
+	if err != nil {
+		return err //nolint:wrapcheck // a PathError, whose reason ioErrorf words
+	}
+
+	return file.Close() //nolint:wrapcheck // the file's own error, as above
 }
 
 // archiveName is Info-ZIP's: a name with no extension gets ".zip".
