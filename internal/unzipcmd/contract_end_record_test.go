@@ -200,6 +200,14 @@ func displacements() []displaced {
 func displace(t *testing.T, dir string) (sound string, changed map[string]string) {
 	t.Helper()
 
+	return written(t, dir, displacements())
+}
+
+// written writes a sound archive of two stored members, and each way it is
+// changed in a directory, and gives the sound one's name and theirs.
+func written(t *testing.T, dir string, cases []displaced) (sound string, changed map[string]string) {
+	t.Helper()
+
 	sound = build(t, filepath.Join(t.TempDir(), "sound.zip"),
 		member{name: "a.txt", data: "alpha\n", store: true},
 		member{name: "b.txt", data: "bravo\n", store: true})
@@ -207,7 +215,7 @@ func displace(t *testing.T, dir string) (sound string, changed map[string]string
 	content := []byte(readFile(t, sound))
 	changed = map[string]string{}
 
-	for _, tc := range displacements() {
+	for _, tc := range cases {
 		changed[tc.name] = filepath.Join(dir, tc.name+".zip")
 
 		if err := os.WriteFile(changed[tc.name], tc.change(content), 0o644); err != nil {

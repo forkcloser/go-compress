@@ -33,7 +33,11 @@
 // it does not account for; an error, and status 2, for bytes that are
 // missing, for a directory given no offset, and for one found at its
 // offset as written when bytes are unaccounted for. The run ends with that
-// status when nothing higher happens.
+// status when nothing higher happens. A zip64 end record that is not where
+// its locator says is looked for right before the locator, where it stands
+// in an archive that follows other bytes, and read from there after
+// Info-ZIP's line for it; a locator that leads to no record at either
+// place, or past itself, makes the file no archive, in Info-ZIP's words.
 //
 // An archive whose central directory does not read to the end its end
 // record counts is worked on as far as its headers read, as Info-ZIP works
