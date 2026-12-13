@@ -35,11 +35,19 @@ type Destination struct {
 
 func (d *Destination) Write(p []byte) (int, error) {
 	n, err := d.writer.Write(p)
+	if err == nil && n < len(p) {
+		// An encoder need not count what it is told was written: one that
+		// does not would lose the rest of its stream and say nothing.
+		err = io.ErrShortWrite
+	}
+
 	if err != nil && d.err == nil {
 		d.err = err
 	}
 
-	return n, err //nolint:wrapcheck // the destination's own error, which the encoder above reports and classify then names
+	// The destination's own error, as it is: the encoder above reports it,
+	// and classify then names it.
+	return n, err
 }
 
 // classify names an encoder's error: ErrDestination, with the destination's
