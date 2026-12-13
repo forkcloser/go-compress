@@ -378,6 +378,12 @@ func (c *creator) header(fsPath, given, archiveName string, info os.FileInfo) (*
 		header.ModTime = *c.opts.mtime
 	}
 
+	// With no format chosen the writer rounds a time to the nearest second:
+	// half the files would be dated one second after they were written.
+	if header.Format == tar.FormatUnknown {
+		header.ModTime = header.ModTime.Truncate(time.Second)
+	}
+
 	return header, nil
 }
 
