@@ -125,12 +125,12 @@ func work(opts *options, stdout, stderr io.Writer) int {
 	// it is the test or the pipe that runs.
 	switch {
 	case opts.test:
-		return test(name, files, unmatched, left, stdout, opts.quiet)
+		return test(opts, name, files, unmatched, left, stdout)
 	case opts.pipe:
 		return cautions(stderr, unmatched, worse(pipe(files, stdout, stderr), left))
 	case opts.list:
 		// A listing says nothing of a pattern.
-		return worse(list(files, stdout), left)
+		return worse(list(files, stdout, opts.quieter), left)
 	default:
 		return cautions(stderr, unmatched, worse(extract(opts, files, stdout, stderr), left))
 	}

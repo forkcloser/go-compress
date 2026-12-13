@@ -13,7 +13,7 @@ const helpText = `Usage: unzip [-opts[modifiers]] file[.zip] [list] [-x xlist] [
   -t  test compressed archive data   -x  exclude files that follow (in xlist)
   -d  extract files into exdir       -h  show this help
 modifiers:
-  -n  never overwrite existing files -q  quiet mode
+  -n  never overwrite existing files -q  quiet mode (-qq => quieter)
   -o  overwrite files WITHOUT prompting -j  junk paths (do not make directories)
 `
 
@@ -21,6 +21,7 @@ var errUsage = errors.New("invalid option")
 
 type options struct {
 	quiet     bool
+	quieter   bool // -q more than once
 	overwrite bool
 	never     bool
 	list      bool
@@ -87,6 +88,7 @@ func (o *options) cluster(letters string, following []string, excluding *bool) (
 	for i, letter := range letters {
 		switch letter {
 		case 'q':
+			o.quieter = o.quiet
 			o.quiet = true
 		case 'o':
 			o.overwrite = true

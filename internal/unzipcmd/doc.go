@@ -39,4 +39,9 @@
 // Times are Info-ZIP's too: an entry that carries a universal time is
 // listed, and dated when extracted, at that instant in the local zone; one
 // with the DOS fields alone has only a wall clock, read as local time.
+//
+// -q is counted, as Info-ZIP counts it. Once, it leaves out the archive's
+// name and a line for each entry that is sound. More than once, a test
+// writes no summary and a listing no heading and no totals; what is wrong
+// is still said, and the status is the same.
 package unzipcmd
