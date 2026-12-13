@@ -9,7 +9,7 @@ import (
 
 // ugsWidth is the width GNU tar starts the "user/group size" columns at and
 // widens as entries demand, so a listing's columns stay aligned.
-const ugsWidth = 18
+const ugsWidth = 19
 
 // lister prints an archive's entries, names only or the long form of -tv.
 type lister struct {
