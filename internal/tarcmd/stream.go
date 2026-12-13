@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/forkcloser/go-compress/bzip2"
 	"github.com/forkcloser/go-compress/gzip"
@@ -23,10 +25,19 @@ import (
 	"github.com/forkcloser/go-compress/zstd"
 )
 
-var (
-	errUnknownCompression = errors.New("unknown compression")
-	errChild              = errors.New("Child returned status")
-)
+var errUnknownCompression = errors.New("unknown compression")
+
+// childError is a compression program that failed, in GNU tar's words. It
+// is the whole of what tar says of the failure: Run prints it alone,
+// whatever tar was doing with the archive when it met it.
+type childError struct {
+	words  string
+	number int
+}
+
+func (c *childError) Error() string {
+	return c.words + " " + strconv.Itoa(c.number)
+}
 
 // knownProgram is the codec an --use-compress-program names, by the
 // program's base name: the compressors, their decompressing names and
@@ -106,12 +117,17 @@ func (p *programReader) Close() error {
 	return waitProgram(p.cmd)
 }
 
-// waitProgram is GNU tar's report of a filter that failed.
+// waitProgram is GNU tar's report of a filter that failed: its status, or
+// the signal it died with, which has no status.
 func waitProgram(cmd *exec.Cmd) error {
 	err := cmd.Wait()
 
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-		return fmt.Errorf("%s: %w %d", cmd.Path, errChild, exit.ExitCode())
+		if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			return &childError{words: "Child died with signal", number: int(status.Signal())}
+		}
+
+		return &childError{words: "Child returned status", number: exit.ExitCode()}
 	}
 
 	if err != nil {

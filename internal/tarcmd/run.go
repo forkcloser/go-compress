@@ -2,6 +2,7 @@ package tarcmd
 
 import (
 	"archive/tar"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -114,6 +115,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, version strin
 	}
 
 	if err != nil {
+		if child, ok := errors.AsType[*childError](err); ok {
+			err = child
+		}
+
 		fmt.Fprintf(stderr, "tar: %v\ntar: Error is not recoverable: exiting now\n", err)
 
 		return ExitError
