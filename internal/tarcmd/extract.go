@@ -196,8 +196,8 @@ func (c *content) Read(p []byte) (int, error) {
 // memberName turns an archive name into the path under the root: forward
 // slashes, a leading slash dropped (with a warning, once), the first
 // --strip-components elements dropped (an entry with no more is skipped),
-// and no ".." element (such an entry is refused). The second result is
-// false for an entry to skip.
+// "." left out, and no ".." element (such an entry is refused). The second
+// result is false for an entry to skip.
 func (e *extractor) memberName(archiveName string, isDir bool) (string, bool) {
 	if e.opts.absoluteNames {
 		return e.absoluteName(archiveName, isDir)
@@ -219,7 +219,7 @@ func (e *extractor) memberName(archiveName string, isDir bool) (string, bool) {
 
 	for element := range strings.SplitSeq(name, "/") {
 		switch element {
-		case "", ".":
+		case "":
 			continue
 		case "..":
 			e.reportf("%s: %v", archiveName, errDotDot)
@@ -237,18 +237,25 @@ func (e *extractor) memberName(archiveName string, isDir bool) (string, bool) {
 
 // stripped is what --strip-components leaves of a name's elements; false
 // for a name it leaves nothing of. That one is no name, where "./" with
-// nothing to strip is the directory extracted into.
+// nothing to strip is the directory extracted into. A "." is an element to
+// strip as any other, the one "./a" begins with too, and is left out of
+// what remains.
 func (e *extractor) stripped(elements []string) ([]string, bool) {
 	strip := e.opts.stripComponents
 	if strip == 0 {
-		return elements, true
+		return undotted(elements), true
 	}
 
 	if len(elements) <= strip {
 		return nil, false
 	}
 
-	return elements[strip:], true
+	return undotted(elements[strip:]), true
+}
+
+// undotted is elements without the "." ones.
+func undotted(elements []string) []string {
+	return slices.DeleteFunc(elements, func(element string) bool { return element == "." })
 }
 
 // absoluteName is memberName under -P: GNU tar's --absolute-names, which
@@ -292,8 +299,8 @@ func (e *extractor) absoluteName(archiveName string, isDir bool) (string, bool) 
 
 // origin is where a -P name starts, the root for an absolute one and -C's
 // directory for any other, and its elements from there: the first
-// --strip-components are dropped, ".." counting as one, and the last
-// result is false for a name that has no more.
+// --strip-components are dropped, ".." and "." counting as one each, and
+// the last result is false for a name that has no more.
 func (e *extractor) origin(archiveName string) (start string, elements []string, ok bool) {
 	native := filepath.FromSlash(archiveName)
 	volume := filepath.VolumeName(native)
@@ -321,12 +328,12 @@ func (e *extractor) origin(archiveName string) (start string, elements []string,
 	return start, elements, true
 }
 
-// elementsOf is a path's elements, the empty ones and "." left out.
+// elementsOf is a path's elements, the empty ones left out.
 func elementsOf(name string) []string {
 	var elements []string
 
 	for element := range strings.SplitSeq(filepath.ToSlash(name), "/") {
-		if element != "" && element != "." {
+		if element != "" {
 			elements = append(elements, element)
 		}
 	}
@@ -440,7 +447,7 @@ func follow(dir, link string, links *int) (string, bool) {
 		start = root + string(filepath.Separator)
 	}
 
-	elements := elementsOf(below)
+	elements := undotted(elementsOf(below))
 	led, taken := walk(start, elements, links)
 
 	return led, taken == len(elements)
