@@ -13,7 +13,9 @@
 // other names: gzip skips it where the result is a file, xz only where it
 // would then be removed, zstd skips the symbolic link wherever the result
 // goes. A run that a signal ends while it writes a result removes what it
-// wrote of it and leaves the original.
+// wrote of it and leaves the original. A decompressed result is made when
+// its stream gives its first bytes: an input that is no stream leaves what
+// holds the result's name, under --force too.
 //
 // Exit status is the tools': 0, 1 after an error, and after a warning alone
 // (a file skipped for its suffix or for being a link, an existing result

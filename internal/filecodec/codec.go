@@ -729,31 +729,30 @@ func (r *runner) toFile(name string, info os.FileInfo) {
 		return
 	}
 
-	if r.opts.Force && !r.vacate(target) {
+	out := &counterpart{runner: r, name: target, perm: info.Mode().Perm()}
+
+	// A compressed counterpart is made at once; a decompressed one when the
+	// input has given its first bytes, or ended as a stream that holds none.
+	if !r.opts.Decompress && !out.made() {
 		return
 	}
 
-	out, err := r.create(target, info.Mode().Perm())
-	if err != nil {
-		if errors.Is(err, os.ErrExist) && !r.format.ExistsIsError {
-			r.warnf("%s already exists; not overwritten", target)
-		} else {
-			r.failf("%s: %v", target, reason(err))
-		}
-
+	ended := r.stream(source, out, r.header(name, info))
+	if out.refused {
 		return
 	}
 
-	if !r.finish(name, r.stream(source, out, r.header(name, info))) {
-		_ = out.Close()
-		_ = os.Remove(target)
-
-		r.settle()
+	if !r.finish(name, ended) {
+		out.discard()
 
 		return
 	}
 
-	if err := out.Close(); err != nil {
+	if !out.made() {
+		return
+	}
+
+	if err := out.file.Close(); err != nil {
 		_ = os.Remove(target)
 
 		r.settle()
@@ -775,6 +774,74 @@ func (r *runner) toFile(name string, info os.FileInfo) {
 	if !r.opts.Keep {
 		r.retire(name, target, source)
 	}
+}
+
+// counterpart is the file a conversion writes, made at its first byte: an
+// input that proves to be no stream leaves alone what holds the name, under
+// --force too.
+type counterpart struct {
+	runner *runner
+	name   string
+	perm   os.FileMode
+	file   *os.File
+	// refused is that the file could not be made, which is said by then.
+	refused bool
+}
+
+var errRefused = errors.New("the counterpart could not be made")
+
+func (c *counterpart) Write(data []byte) (int, error) {
+	if !c.made() {
+		return 0, errRefused
+	}
+
+	return c.file.Write(data) //nolint:wrapcheck // the caller words it
+}
+
+// made makes the file, --force removing what holds its name first, and
+// says why when it cannot.
+func (c *counterpart) made() bool {
+	if c.file != nil {
+		return true
+	}
+
+	run := c.runner
+
+	if run.opts.Force && !run.vacate(c.name) {
+		c.refused = true
+
+		return false
+	}
+
+	file, err := run.create(c.name, c.perm)
+	if err != nil {
+		c.refused = true
+
+		if errors.Is(err, os.ErrExist) && !run.format.ExistsIsError {
+			run.warnf("%s already exists; not overwritten", c.name)
+		} else {
+			run.failf("%s: %v", c.name, reason(err))
+		}
+
+		return false
+	}
+
+	c.file = file
+
+	return true
+}
+
+// discard removes the file of a conversion that failed, when it was made:
+// before that the name holds what it held.
+func (c *counterpart) discard() {
+	if c.file == nil {
+		return
+	}
+
+	_ = c.file.Close()
+	_ = os.Remove(c.name)
+
+	c.runner.settle()
 }
 
 // retire removes the input its counterpart, target, now stands for.
