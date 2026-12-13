@@ -42,7 +42,8 @@ func behindLink(t *testing.T) string {
 // finds under its name from -C's directory. A ".." after a symbolic link is
 // the parent of the link's target, not of the link: -C and the name reach
 // the system as they were given, never shortened by their spelling first.
-// The entries are named as the member was.
+// The entries are named by what follows the "..", and as the member was
+// under -P.
 func TestContractMemberThroughALinkAndDotDot(t *testing.T) {
 	t.Parallel()
 
@@ -55,9 +56,10 @@ func TestContractMemberThroughALinkAndDotDot(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"the member", []string{"-C", dir, "l/../inner"}, []string{"l/../inner/", "l/../inner/f"}},
-		{"the member, a dot first", []string{"-C", dir, "./l/../inner"}, []string{"./l/../inner/", "./l/../inner/f"}},
-		{"the member, a slash last", []string{"-C", dir, "l/../inner/"}, []string{"l/../inner/", "l/../inner/f"}},
+		{"the member", []string{"-C", dir, "l/../inner"}, []string{"inner/", "inner/f"}},
+		{"the member, a dot first", []string{"-C", dir, "./l/../inner"}, []string{"inner/", "inner/f"}},
+		{"the member, a slash last", []string{"-C", dir, "l/../inner/"}, []string{"inner/", "inner/f"}},
+		{"the member, under -P", []string{"-P", "-C", dir, "l/../inner"}, []string{"l/../inner/", "l/../inner/f"}},
 		{"the member, absolute", []string{"-P", through}, []string{through + "/", through + "/f"}},
 		{"-C", []string{"-C", through, "f"}, []string{"f"}},
 		{"-C to the link, -C ..", []string{"-C", dir + "/l", "-C", "..", "inner"}, []string{"inner/", "inner/f"}},
