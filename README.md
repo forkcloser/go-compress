@@ -67,7 +67,8 @@ guessing.
   archive written with `zstd --long=30` is read. Extraction
   goes through `os.Root`, so no entry, however named or linked, lands outside
   the destination; `-P` is GNU's `--absolute-names`, the exception it names:
-  names keep their leading slash and `..`, and land where they say, which is
+  names keep their leading slash and `..`, and land where the system finds
+  them, any symbolic link on the way followed, which is
   what actions/cache archives with (its manifest names a cache outside the
   workspace as `../…`). Exit 0, 1 when a file changed while it was
   archived, 2 after any error, 64 for a usage error.

@@ -318,9 +318,9 @@ func extractionRoot(opts *options) (rootDir, base string, err error) {
 
 	// The directory the system finds, not the one the name spells: the
 	// names are resolved against it by their spelling.
-	base, err = filepath.EvalSymlinks(opts.dir)
+	base, err = fromRoot(opts.dir)
 	if err == nil {
-		base, err = filepath.Abs(base)
+		base, err = filepath.EvalSymlinks(base)
 	}
 
 	if err != nil {
@@ -328,6 +328,28 @@ func extractionRoot(opts *options) (rootDir, base string, err error) {
 	}
 
 	return filepath.VolumeName(base) + string(filepath.Separator), base, nil
+}
+
+// fromRoot is dir as an absolute path with nothing shortened. Not
+// filepath.Abs: the working directory may be named through a symbolic link,
+// and a ".." after it is then not the directory the name spells.
+func fromRoot(dir string) (string, error) {
+	if filepath.IsAbs(dir) {
+		return dir, nil
+	}
+
+	// Relative to a drive, or to the root of one: the system resolves
+	// these by their spelling.
+	if filepath.VolumeName(dir) != "" || dir != "" && os.IsPathSeparator(dir[0]) {
+		return filepath.Abs(dir) //nolint:wrapcheck // worded by the caller
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err //nolint:wrapcheck // worded by the caller
+	}
+
+	return under(cwd, dir), nil
 }
 
 func list(opts *options, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
