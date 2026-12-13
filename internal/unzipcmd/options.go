@@ -103,7 +103,7 @@ func (o *options) operands(words []string) error {
 			}
 
 			index++
-			if index == len(words) {
+			if index == len(words) || words[index] == "" {
 				return errNoExdir
 			}
 
@@ -134,7 +134,9 @@ func first(earlier, later error) error {
 // words were consumed, with the first letter refused. Before the archive's
 // name the next word is no directory when it begins with "-": it is taken
 // for the option it looks like, and the -d for one left without its
-// directory.
+// directory. Nor is an empty word one, there or after the archive's name:
+// taken, it would extract into the current directory, which is what was
+// not asked.
 func (o *options) cluster(letters string, following []string) (int, error) {
 	var refused error
 
@@ -171,7 +173,7 @@ func (o *options) cluster(letters string, following []string) (int, error) {
 				return 0, refused
 			}
 
-			if len(following) == 0 || strings.HasPrefix(following[0], "-") {
+			if len(following) == 0 || following[0] == "" || strings.HasPrefix(following[0], "-") {
 				return 0, errNoExdir
 			}
 
