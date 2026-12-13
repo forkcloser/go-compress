@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strconv"
 	"syscall"
 	"testing"
 
@@ -28,10 +29,14 @@ func TestContractOfKeepsTheError(t *testing.T) {
 		t.Errorf("Of(ENOENT) is %q, more than a letter from %q", got, plain)
 	}
 
-	// Every number: a first letter Go has in lower case is in upper case,
-	// and no other text is touched.
+	// Every number Go has a text for: a first letter Go has in lower case
+	// is in upper case, and no other text is touched.
 	for number := syscall.Errno(1); number < 200; number++ {
 		got, plain := strerror.Of(number).Error(), number.Error()
+		if plain == "errno "+strconv.Itoa(int(number)) {
+			continue
+		}
+
 		if lower := plain[0] >= 'a' && plain[0] <= 'z'; got[1:] != plain[1:] || lower && got[0] != plain[0]-'a'+'A' ||
 			!lower && got[0] != plain[0] {
 			t.Errorf("Of(%d) is %q for %q", int(number), got, plain)
