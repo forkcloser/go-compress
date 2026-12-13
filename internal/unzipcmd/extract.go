@@ -299,15 +299,14 @@ func (e *extractor) file(name string, file *zip.File, mode os.FileMode) {
 		return
 	}
 
-	if err := copyData(out, data); err != nil {
+	// An entry whose CRC is wrong has all its data: Info-ZIP leaves it,
+	// with its mode and its time like any other, and says what is wrong.
+	copied := copyData(out, data)
+	if copied != nil && !errors.Is(copied, errCRC) {
 		_ = out.Close()
 		_ = e.root.Remove(name)
 
-		if errors.Is(err, errCRC) {
-			e.damaged(name, file)
-		} else {
-			e.errorf("%s:  %v", e.display(name), err)
-		}
+		e.errorf("%s:  %v", e.display(name), copied)
 
 		return
 	}
@@ -329,7 +328,10 @@ func (e *extractor) file(name string, file *zip.File, mode os.FileMode) {
 	// Info-ZIP restores the time it stored; a refusal is not worth the entry.
 	_ = e.root.Chtimes(name, modTime(file), modTime(file))
 
-	if !e.opts.quiet {
+	switch {
+	case copied != nil:
+		e.damaged(name, file)
+	case !e.opts.quiet:
 		fmt.Fprintf(e.stdout, "%11s: %-22s  \n", verb(file), e.display(name))
 	}
 }
