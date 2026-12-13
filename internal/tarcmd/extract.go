@@ -52,6 +52,8 @@ type extractor struct {
 	// dirs are the directories extracted, in order, for the modes and
 	// times set once their content is in place.
 	dirs []dirEntry
+	// listed is where in dirs a directory's entry is, by name.
+	listed map[string]int
 
 	warnedLeadingSlash bool
 	failed             bool
@@ -432,7 +434,23 @@ func (e *extractor) dir(name string, header *tar.Header) error {
 		return fmt.Errorf("Cannot mkdir: %w", errReason(err))
 	}
 
-	e.dirs = append(e.dirs, dirEntry{name: name, mode: special(header), modTime: header.ModTime})
+	entry := dirEntry{name: name, mode: special(header), modTime: header.ModTime}
+
+	// An archive that was appended to lists a directory again: the last
+	// entry is the one that counts, where the first one stands, ahead of
+	// what the directory holds.
+	if index, again := e.listed[name]; again {
+		e.dirs[index] = entry
+
+		return nil
+	}
+
+	if e.listed == nil {
+		e.listed = map[string]int{}
+	}
+
+	e.listed[name] = len(e.dirs)
+	e.dirs = append(e.dirs, entry)
 
 	return nil
 }

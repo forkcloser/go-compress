@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // dirModes are the directories of the archive modedDirs builds, with the mode
@@ -272,6 +273,105 @@ func TestContractInteropExistingDirectoryMode(t *testing.T) {
 
 		if got, want := presentModes(t, ours), presentModes(t, theirs); !maps.Equal(got, want) {
 			t.Errorf("%v: modes %v, GNU tar's %v", args, got, want)
+		}
+	}
+}
+
+// Two entries' times, the later one last.
+const (
+	firstListed = 1_000_000_000
+	lastListed  = 1_500_000_000
+)
+
+// listedTwice is an archive that lists two directories twice, one with a
+// file of its own between its entries and one with nothing: the second
+// entry of each has another mode and a later time.
+func listedTwice(t *testing.T) []byte {
+	t.Helper()
+
+	first, last := time.Unix(firstListed, 0), time.Unix(lastListed, 0)
+
+	return crafted(t,
+		&tar.Header{Typeflag: tar.TypeDir, Name: "priv/", Mode: 0o700, ModTime: first},
+		&tar.Header{Typeflag: tar.TypeReg, Name: "priv/f", Mode: 0o644, ModTime: first},
+		&tar.Header{Typeflag: tar.TypeDir, Name: "priv/", Mode: 0o750, ModTime: last},
+		&tar.Header{Typeflag: tar.TypeDir, Name: "open/", Mode: 0o700, ModTime: first},
+		&tar.Header{Typeflag: tar.TypeDir, Name: "open/", Mode: 0o777, ModTime: last})
+}
+
+// TestContractDirectoryListedTwice: a directory an archive lists twice ends
+// with the mode and the time of its last entry, with -p and without.
+func TestContractDirectoryListedTwice(t *testing.T) {
+	t.Parallel()
+
+	archive := listedTwice(t)
+
+	for _, option := range []string{"-xf", "-xpf"} {
+		dir := emptied(t)
+
+		mustRun(t, archive, option, "-", "-C", dir)
+
+		for name, mode := range map[string]os.FileMode{"priv": 0o750, "open": 0o777} {
+			info, err := os.Stat(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got, want := info.ModTime(), time.Unix(lastListed, 0); !got.Equal(want) {
+				t.Errorf("%s, %s: time %v, want its last entry's, %v", option, name, got, want)
+			}
+
+			if runtime.GOOS == "windows" {
+				continue // a directory has no permission bits there
+			}
+
+			if option == "-xf" {
+				mode &= umaskLeaves(t)
+			}
+
+			if got := info.Mode().Perm(); got != mode {
+				t.Errorf("%s, %s: mode %v, want %v", option, name, got, mode)
+			}
+		}
+	}
+}
+
+// TestContractInteropDirectoryListedTwice: GNU tar leaves the same modes and
+// times.
+func TestContractInteropDirectoryListedTwice(t *testing.T) {
+	t.Parallel()
+
+	system := gnuTar(t)
+	archive := filepath.Join(t.TempDir(), "twice.tar")
+
+	if err := os.WriteFile(archive, listedTwice(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, option := range []string{"-xf", "-xpf"} {
+		ours, theirs := emptied(t), emptied(t)
+
+		mustRun(t, nil, option, archive, "-C", ours)
+		gnu(t, system, option, archive, "-C", theirs)
+
+		if got, want := presentModes(t, ours), presentModes(t, theirs); !maps.Equal(got, want) {
+			t.Errorf("%s: modes %v, GNU tar's %v", option, got, want)
+		}
+
+		for _, name := range []string{"priv", "open"} {
+			mine, err := os.Stat(filepath.Join(ours, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			its, err := os.Stat(filepath.Join(theirs, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if !mine.ModTime().Equal(its.ModTime()) {
+				t.Errorf("%s, %s: time %v, GNU tar's %v", option, name, mine.ModTime(), its.ModTime())
+			}
 		}
 	}
 }
