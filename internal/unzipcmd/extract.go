@@ -2,7 +2,6 @@ package unzipcmd
 
 import (
 	"archive/zip"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/forkcloser/go-compress/internal/constants"
 	"github.com/forkcloser/go-compress/internal/strerror"
+	"github.com/forkcloser/go-compress/internal/ziptime"
 )
 
 const (
@@ -25,14 +25,6 @@ const (
 
 	// linkTargetCap bounds a symbolic link's target read from the archive.
 	linkTargetCap = 64 * 1024
-
-	// The extra-field ids that carry a time: extended timestamp, NTFS,
-	// Info-ZIP's old unix field and PKWARE's. An entry without one has only
-	// the DOS wall clock, which Info-ZIP reads as local time.
-	extTimeExtraID = 0x5455
-	ntfsExtraID    = 0x000a
-	unixExtraID    = 0x5855
-	pkwareUnixID   = 0x000d
 
 	// encryptedFlag is the general-purpose bit of an entry whose data is
 	// encrypted.
@@ -593,36 +585,10 @@ func (e *extractor) finishDirs() {
 	}
 }
 
-// modTime is an entry's time as Info-ZIP restores it: the extended
-// timestamp when the archive carries one, otherwise the DOS wall clock read
-// as local time.
+// modTime is an entry's time as Info-ZIP restores it: the universal time
+// its extra fields hold, otherwise the DOS wall clock read as local time.
 func modTime(file *zip.File) time.Time {
-	if hasExtendedTime(file.Extra) {
-		return file.Modified
-	}
-
-	wall := file.Modified
-	local := time.Local //nolint:gosmopolitan // the DOS fields are local time, as Info-ZIP reads them
-
-	return time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), 0, local)
-}
-
-// hasExtendedTime is whether an entry's extra fields carry a time.
-func hasExtendedTime(extra []byte) bool {
-	const headerLen = 4
-
-	for len(extra) >= headerLen {
-		tag := binary.LittleEndian.Uint16(extra)
-		size := int(binary.LittleEndian.Uint16(extra[2:]))
-
-		if tag == extTimeExtraID || tag == ntfsExtraID || tag == unixExtraID || tag == pkwareUnixID {
-			return true
-		}
-
-		extra = extra[min(headerLen+size, len(extra)):]
-	}
-
-	return false
+	return ziptime.Of(&file.FileHeader)
 }
 
 // reason is the OS's reason alone: the path is already in the message.
