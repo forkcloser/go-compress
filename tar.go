@@ -172,6 +172,14 @@ func (t *trackedWriter) Write(p []byte) (int, error) {
 // failure to create, is ErrDestination with root's error in the chain. An
 // archive that does not parse is ErrCorrupt; a reader that fails is
 // ErrSource.
+//
+// Untar reads reader to its end, not to the archive's: a compressed stream
+// keeps its check after the archive's last block, and what Decompress
+// returns has checked nothing until it is read whole. A failure there is
+// Untar's error like any other, with the entries read before it already
+// extracted. What follows the archive is read and discarded: nothing of
+// reader is left for its caller, and a reader that does not end, a
+// connection kept open after the archive say, keeps Untar until it does.
 func Untar(reader io.Reader, root *os.Root) error {
 	source := codec.Track(reader)
 	tarReader := tar.NewReader(source)
@@ -180,7 +188,7 @@ func Untar(reader io.Reader, root *os.Root) error {
 		header, err := tarReader.Next()
 		// The end is io.EOF itself: an error that wraps it is a failure.
 		if err == io.EOF {
-			return nil
+			return rest(source)
 		}
 
 		// A name archive/tar calls insecure, when the process is set to
@@ -194,6 +202,17 @@ func Untar(reader io.Reader, root *os.Root) error {
 			return err
 		}
 	}
+}
+
+// rest reads what follows the archive, to the end of its reader. The
+// archive's end is not the reader's: a decoder that was not asked for the
+// end of its stream has not checked it.
+func rest(source *codec.Source) error {
+	if _, err := io.Copy(io.Discard, source); err != nil {
+		return source.Classify(err)
+	}
+
+	return nil
 }
 
 // untarEntry extracts the entry header describes, whose content tarReader is

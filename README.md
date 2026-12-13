@@ -33,7 +33,8 @@ index, its offset left where it was),
 `ReadAhead` runs a serial decoder a few blocks ahead of a slow consumer,
 `Tar` archives an `fs.FS` as `archive/tar` writes a tree, and `Untar`
 extracts into an `*os.Root`, which holds every entry inside its directory at
-the OS level; the library opens no path of its own. Every error wraps
+the OS level, and reads its reader to the end, where a compressed stream
+keeps its check; the library opens no path of its own. Every error wraps
 one of five classes, for `errors.Is`: `ErrUnknownFormat` (no registered
 format's magic), `ErrCorrupt` (a stream its decoder refuses, or cut short),
 `ErrSource` (the reader underneath failed, its error in the chain),
