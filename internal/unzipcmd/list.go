@@ -47,12 +47,12 @@ func test(name string, files []*zip.File, unmatched []string, left int, stdout i
 		case err != nil:
 			status = worse(status, ExitError)
 
-			fmt.Fprintf(stdout, "%11s: %-24s %v\n", "testing", file.Name, err)
+			fmt.Fprintf(stdout, "%11s: %-22s   %v\n", "testing", file.Name, err)
 		default:
 			tested++
 
 			if !quiet {
-				fmt.Fprintf(stdout, "%11s: %-24s OK\n", "testing", file.Name)
+				fmt.Fprintf(stdout, "%11s: %-22s   OK\n", "testing", file.Name)
 			}
 		}
 	}
