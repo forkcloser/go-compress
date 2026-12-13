@@ -41,7 +41,7 @@ func TestContractExistingDirectoryUntouched(t *testing.T) {
 
 	want := "Archive:  " + archive + "\n" +
 		"  inflating: " + out + "/d/a.txt\n" +
-		"   creating: " + out + "/d/sub\n" +
+		"   creating: " + out + "/d/sub/\n" +
 		" extracting: " + out + "/d/sub/b.txt\n" +
 		"    linking: " + out + "/d/link  -> a.txt\n"
 	if got := trimLines(stdout); got != want {
@@ -104,7 +104,7 @@ func TestContractExistingDirectoryAsInfoZIP(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		return outcome{slashless(stdout), info.Mode().Perm(), info.ModTime().Equal(stamp())}
+		return outcome{trimLines(stdout), info.Mode().Perm(), info.ModTime().Equal(stamp())}
 	}
 
 	want := extract(func(args ...string) string {
@@ -113,7 +113,7 @@ func TestContractExistingDirectoryAsInfoZIP(t *testing.T) {
 			t.Fatalf("Info-ZIP: exit %d\n%s", status, stderr)
 		}
 
-		return stdout
+		return asTheSource(t, stdout)
 	})
 
 	if got := extract(func(args ...string) string { return mustRun(t, args...) }); got != want {
@@ -121,14 +121,29 @@ func TestContractExistingDirectoryAsInfoZIP(t *testing.T) {
 	}
 }
 
-// slashless is the lines of a run with the slash dropped that an Info-ZIP
-// build may end a created directory's name with: Debian's writes it,
-// Apple's does not, and neither does this command.
-func slashless(stdout string) string {
-	lines := strings.Split(trimLines(stdout), "\n")
+// asTheSource is an Info-ZIP unzip's lines as Info-ZIP's source writes
+// them. The source names a directory it creates by the path it built, a
+// slash after each directory (unix.c: mapname prints what checkdir's
+// APPEND_DIR assembled): "   creating: d/". Debian's build writes that;
+// Apple's writes the name bare, and says of itself that it is modified.
+func asTheSource(t *testing.T, stdout string) string {
+	t.Helper()
+
+	_, banner, _ := theirs(t, "-v")
+	apple := strings.Contains(banner, "modifications by Apple")
+
+	lines := strings.Split(stdout, "\n")
 	for i, line := range lines {
-		if strings.HasPrefix(line, "   creating: ") {
-			lines[i] = strings.TrimSuffix(line, "/")
+		if !strings.HasPrefix(line, "   creating: ") {
+			continue
+		}
+
+		if strings.HasSuffix(line, "/") == apple {
+			t.Errorf("Info-ZIP's line %q: Apple's build %v", line, apple)
+		}
+
+		if apple {
+			lines[i] = line + "/"
 		}
 	}
 
