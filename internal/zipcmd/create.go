@@ -19,6 +19,7 @@ import (
 
 	"github.com/forkcloser/go-xos"
 
+	"github.com/forkcloser/go-compress/internal/strerror"
 	"github.com/forkcloser/go-compress/internal/ziptime"
 )
 
@@ -32,7 +33,10 @@ const (
 	tempAttempts = 10000
 )
 
-var errRepeated = errors.New("cannot repeat names in zip file")
+var (
+	errRepeated  = errors.New("cannot repeat names in zip file")
+	errStructure = errors.New("Zip file structure invalid")
+)
 
 // entry is one input to store: its path on disk and its name in the archive.
 type entry struct {
@@ -75,6 +79,18 @@ func (c *creator) errorf(status int, format string, args ...any) int {
 	return status
 }
 
+// ioErrorf is errorf for what the system refused: its reason first, in its
+// words, on the line Info-ZIP gives it, which the error's own line ends.
+func (c *creator) ioErrorf(status int, cause error, format string, args ...any) int {
+	if pathErr, ok := errors.AsType[*fs.PathError](cause); ok {
+		cause = strerror.Of(pathErr.Err)
+	}
+
+	fmt.Fprintf(c.stderr, "zip I/O error: %v", cause)
+
+	return c.errorf(status, format, args...)
+}
+
 func (c *creator) run() int {
 	var target string
 
@@ -100,8 +116,12 @@ func (c *creator) run() int {
 	}
 
 	existing, err := openExisting(target)
+	if errors.Is(err, errStructure) {
+		return c.errorf(ExitStructure, "%v (%s)", errStructure, target)
+	}
+
 	if err != nil {
-		return c.errorf(ExitStructure, "Zip file structure invalid (%s)", target)
+		return c.ioErrorf(ExitCreate, err, "Could not create output file (%s)", target)
 	}
 
 	if existing != nil {
@@ -128,18 +148,46 @@ func archiveName(name string) string {
 	return name
 }
 
-// openExisting is the archive to update, nil when there is none yet.
-func openExisting(target string) (*zip.ReadCloser, error) {
-	existing, err := zip.OpenReader(target)
+// archive is the archive to update, open: its entries, and the file they
+// are read from.
+type archive struct {
+	*zip.Reader
+
+	file *os.File
+}
+
+func (a *archive) Close() error {
+	return a.file.Close() //nolint:wrapcheck // the file's own error, which no caller words
+}
+
+// openExisting is the archive to update, nil when there is none yet. One
+// the system does not open is the system's error; one it opens that is no
+// zip file is errStructure.
+func openExisting(target string) (*archive, error) {
+	file, err := xos.Open(target)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil //nolint:nilnil // no archive is a state, not a failure
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("opening %s: %w", target, err)
+		return nil, err //nolint:wrapcheck // a PathError, whose reason ioErrorf words
 	}
 
-	return existing, nil
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+
+		return nil, err //nolint:wrapcheck // a PathError, whose reason ioErrorf words
+	}
+
+	reader, err := zip.NewReader(file, info.Size())
+	if err != nil {
+		_ = file.Close()
+
+		return nil, fmt.Errorf("%w: %w", errStructure, err)
+	}
+
+	return &archive{Reader: reader, file: file}, nil
 }
 
 // collect resolves the inputs to entries: a missing input is a warning, a
@@ -368,8 +416,9 @@ func (c *creator) storedName(fsPath string, isDir bool) (string, bool) {
 
 // createBeside creates the file an archive is written to before it takes
 // target's name: beside it, so that the move is a rename, under a name of
-// its own, with perm through the umask.
-func createBeside(target string, perm fs.FileMode) (*os.File, error) {
+// its own, with perm through the umask. The name is the one it tried last,
+// whether or not it could create it.
+func createBeside(target string, perm fs.FileMode) (*os.File, string, error) {
 	prefix := filepath.Join(filepath.Dir(target), "zi")
 
 	for range tempAttempts {
@@ -378,26 +427,30 @@ func createBeside(target string, perm fs.FileMode) (*os.File, error) {
 
 		file, err := xos.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, perm)
 		if !errors.Is(err, fs.ErrExist) {
-			return file, err //nolint:wrapcheck // a PathError names the operation and the file already
+			return file, name, err //nolint:wrapcheck // a PathError names the operation and the file already
 		}
 	}
 
-	return nil, &fs.PathError{Op: "open", Path: prefix + "*", Err: fs.ErrExist}
+	return nil, prefix + "*", &fs.PathError{Op: "open", Path: prefix + "*", Err: fs.ErrExist}
 }
 
 // writeFile writes the archive beside its final name and moves it into
 // place, so a failure leaves whatever was there. A new archive is created
 // through the umask, as any file is; an update's has the mode of the
 // archive it replaces, and is never more open than that while it is written.
-func (c *creator) writeFile(target string, existing *zip.ReadCloser, entries []entry) int {
+func (c *creator) writeFile(target string, existing *archive, entries []entry) int {
 	perm := newArchivePerm
 	if c.self != nil {
 		perm = c.self.Mode().Perm()
 	}
 
-	tmp, err := createBeside(target, perm)
+	tmp, name, err := createBeside(target, perm)
+	if err != nil && existing != nil {
+		return c.ioErrorf(ExitTemp, err, "Temporary file failure (%s)", name)
+	}
+
 	if err != nil {
-		return c.errorf(ExitCreate, "Could not create output file (%v)", err)
+		return c.ioErrorf(ExitCreate, err, "Could not create output file (%s)", target)
 	}
 
 	defer func() { _ = os.Remove(tmp.Name()) }()
@@ -438,7 +491,7 @@ func (c *creator) writeFile(target string, existing *zip.ReadCloser, entries []e
 
 // write writes the archive: an existing archive's entries in their order,
 // each replaced by the input of its name, then the inputs left.
-func (c *creator) write(out io.Writer, existing *zip.ReadCloser, entries []entry) int {
+func (c *creator) write(out io.Writer, existing *archive, entries []entry) int {
 	writer := zip.NewWriter(out)
 	writer.RegisterCompressor(zip.Deflate, func(w io.Writer) (io.WriteCloser, error) {
 		return flate.NewWriter(w, c.opts.level)
@@ -603,7 +656,7 @@ func (c *creator) flush() {
 }
 
 // touch is -o with nothing to add: the archive takes its latest entry's time.
-func (c *creator) touch(target string, existing *zip.ReadCloser) int {
+func (c *creator) touch(target string, existing *archive) int {
 	for _, file := range existing.File {
 		c.noteTime(ziptime.Of(&file.FileHeader))
 	}
