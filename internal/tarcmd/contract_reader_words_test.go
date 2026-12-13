@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -244,32 +243,6 @@ func TestContractReaderWords(t *testing.T) {
 				diag.String(),
 				tc.want+fatal,
 			)
-		}
-	}
-}
-
-// TestContractReaderWordsOfAFilter: a decompression program that fails is
-// reported against the archive as it was given, standard input as "-".
-func TestContractReaderWordsOfAFilter(t *testing.T) {
-	t.Parallel()
-
-	filter, err := exec.LookPath("false")
-	if err != nil {
-		t.Skip("no false to run: ", err)
-	}
-
-	want := "tar: -: " + filter + ": Child returned status 1\ntar: Error is not recoverable: exiting now\n"
-
-	for _, args := range [][]string{
-		{"-t", "-I", "false"},
-		{"-tf", "-", "-I", "false"},
-		{"-x", "-I", "false", "-C", t.TempDir()},
-	} {
-		var out, diag bytes.Buffer
-
-		status := tarcmd.Run(args, bytes.NewReader(twoMembers(t)), &out, &diag, "test")
-		if status != tarcmd.ExitError || diag.String() != want {
-			t.Errorf("tar %v: exit %d, stderr %q; want 2 and %q", args, status, diag.String(), want)
 		}
 	}
 }

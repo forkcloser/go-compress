@@ -36,6 +36,11 @@ import (
 // it is run freely by the parallel tests.
 var passthroughFilter string //nolint:gochecknoglobals // set once in TestMain, read by the tests
 
+// exitingFilter and dyingFilter are two more, written with it: a program
+// that exits with status 3 and one that dies of a signal, before either
+// reads or writes anything.
+var exitingFilter, dyingFilter string //nolint:gochecknoglobals // set once in TestMain, read by the tests
+
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "tarcmd-filter-*")
 	if err != nil {
@@ -49,6 +54,19 @@ func TestMain(m *testing.M) {
 	if err := os.WriteFile(passthroughFilter, []byte(script), 0o755); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+
+	exitingFilter = filepath.Join(dir, "exiting")
+	dyingFilter = filepath.Join(dir, "dying")
+
+	for name, script := range map[string]string{
+		exitingFilter: "#!/bin/sh\nexit 3\n",
+		dyingFilter:   "#!/bin/sh\nkill -TERM $$\n",
+	} {
+		if err := os.WriteFile(name, []byte(script), 0o755); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	}
 
 	m.Run()
