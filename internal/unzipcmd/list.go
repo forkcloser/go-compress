@@ -2,6 +2,7 @@ package unzipcmd
 
 import (
 	"archive/zip"
+	"errors"
 	"fmt"
 	"io"
 )
@@ -46,6 +47,10 @@ func test(name string, files []*zip.File, unmatched []string, left int, stdout i
 			unsupported++
 		case skip != ExitOK:
 			status = worse(status, skip)
+		case errors.Is(err, errCRC) && quiet:
+			status = worse(status, ExitError)
+
+			fmt.Fprintf(stdout, damagedQuietly, file.Name, err)
 		case err != nil:
 			status = worse(status, ExitError)
 
@@ -120,7 +125,11 @@ func pipe(files []*zip.File, stdout, stderr io.Writer) int {
 			continue
 		}
 
-		fmt.Fprintf(stderr, "%s:  %v\n", file.Name, err)
+		if errors.Is(err, errCRC) {
+			fmt.Fprintf(stderr, damagedQuietly, file.Name, err)
+		} else {
+			fmt.Fprintf(stderr, "%s:  %v\n", file.Name, err)
+		}
 
 		status = worse(status, ExitError)
 	}

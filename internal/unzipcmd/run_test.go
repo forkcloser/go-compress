@@ -332,7 +332,7 @@ func TestTestAndPipe(t *testing.T) {
 	}
 
 	status, _, stderr = run(t, "-p", bad, "bad")
-	if status != unzipcmd.ExitError || !strings.Contains(stderr, "bad:  bad CRC") {
+	if status != unzipcmd.ExitError || !strings.Contains(stderr, "bad                     bad CRC") {
 		t.Errorf("-p bad CRC: exit %d, stderr %q", status, stderr)
 	}
 }
