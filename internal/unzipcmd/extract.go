@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/forkcloser/go-compress/internal/constants"
+	"github.com/forkcloser/go-compress/internal/strerror"
 )
 
 const (
@@ -474,11 +475,11 @@ func hasExtendedTime(extra []byte) bool {
 // reason is the OS's reason alone: the path is already in the message.
 func reason(err error) error {
 	if pathErr, ok := errors.AsType[*os.PathError](err); ok {
-		return pathErr.Err
+		return strerror.Of(pathErr.Err)
 	}
 
 	if linkErr, ok := errors.AsType[*os.LinkError](err); ok {
-		return linkErr.Err
+		return strerror.Of(linkErr.Err)
 	}
 
 	return err

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/forkcloser/go-xos"
 
 	"github.com/forkcloser/go-compress/internal/longopt"
+	"github.com/forkcloser/go-compress/internal/strerror"
 )
 
 // Exit statuses, the tools'.
@@ -652,7 +654,7 @@ func (r *runner) vacate(target string) bool {
 	}
 
 	if held.IsDir() {
-		r.failf("%s: is a directory", target)
+		r.failf("%s: %v", target, strerror.Of(syscall.EISDIR))
 
 		return false
 	}
@@ -1011,7 +1013,7 @@ func isTerminal(w io.Writer) bool {
 // reason is the OS's reason alone: the path is already in the message.
 func reason(err error) error {
 	if pathErr, ok := errors.AsType[*os.PathError](err); ok {
-		return pathErr.Err
+		return strerror.Of(pathErr.Err)
 	}
 
 	return err
