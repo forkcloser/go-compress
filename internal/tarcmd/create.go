@@ -27,11 +27,6 @@ type creator struct {
 	stderr  io.Writer
 	archive os.FileInfo // the file the archive is written to, nil when it is not a regular file
 
-	// given is the command-line member being archived, as it was named,
-	// and base the archive name it got: --exclude matches a name as the
-	// member gave it, before its leading slash was removed.
-	given, base string
-
 	warnedLeadingSlash bool
 	failed             bool
 	changed            bool // a member changed while it was read: the archive is whole, and not the tree
@@ -95,11 +90,18 @@ func readList(file string, stdin io.Reader) ([]string, error) {
 // add archives the member named name relative to dir, and what is under it
 // unless --no-recursion. The archive name is the name as given, slashes
 // forward, a leading slash removed with a warning the first time.
+//
+// Two names go down from here with every entry: given, the name as the
+// command line has it but for the slashes it ends with, which is what
+// --exclude matches and what a diagnostic says, and archiveName, the one
+// the archive gets.
 func (c *creator) add(dir, name string) error {
-	archiveName := c.archiveName(name)
+	given, archiveName := filepath.ToSlash(name), c.archiveName(name)
+	for len(given) > 1 && strings.HasSuffix(given, "/") {
+		given = given[:len(given)-1]
+	}
 
-	c.given, c.base = strings.TrimRight(filepath.ToSlash(name), "/"), archiveName
-	if c.excludes(archiveName) {
+	if excluded(c.opts.excludes, given) {
 		return nil
 	}
 
@@ -112,18 +114,18 @@ func (c *creator) add(dir, name string) error {
 
 	info, err := os.Lstat(fsPath)
 	if err != nil {
-		c.reportf("%s: Cannot stat: %v", name, errReason(err))
+		c.reportf("%s: Cannot stat: %v", given, errReason(err))
 
 		return nil
 	}
 
-	return c.addPath(fsPath, archiveName, info)
+	return c.addPath(fsPath, given, archiveName, info)
 }
 
-// excludes reports whether --exclude leaves out the entry that gets
-// archiveName, the member being archived or a name under it.
-func (c *creator) excludes(archiveName string) bool {
-	return excluded(c.opts.excludes, c.given+archiveName[len(c.base):])
+// within names an entry of the directory given names: the root is the one
+// name that ends with a slash.
+func within(given, entry string) string {
+	return strings.TrimSuffix(given, "/") + "/" + entry
 }
 
 // archiveName turns a command-line name into the member name: forward
@@ -160,10 +162,10 @@ func (c *creator) archiveName(name string) string {
 
 // addPath archives one path with the name it gets, then its children for a
 // directory. The entry's own error ends the entry, not the run.
-func (c *creator) addPath(fsPath, archiveName string, info os.FileInfo) error {
-	header, err := c.header(fsPath, archiveName, info)
+func (c *creator) addPath(fsPath, given, archiveName string, info os.FileInfo) error {
+	header, err := c.header(fsPath, given, archiveName, info)
 	if err != nil {
-		c.reportf("%s: %v", archiveName, err)
+		c.reportf("%s: %v", given, err)
 
 		return nil
 	}
@@ -179,7 +181,7 @@ func (c *creator) addPath(fsPath, archiveName string, info os.FileInfo) error {
 	if header.Typeflag == tar.TypeReg {
 		content, err = xos.Open(fsPath)
 		if err != nil {
-			c.reportf("%s: Cannot open: %v", archiveName, errReason(err))
+			c.reportf("%s: Cannot open: %v", given, errReason(err))
 
 			return nil
 		}
@@ -187,15 +189,15 @@ func (c *creator) addPath(fsPath, archiveName string, info os.FileInfo) error {
 		defer func() { _ = content.Close() }() // read-only: a close error carries nothing
 	}
 
-	if err := c.write(archiveName, header, content, info); err != nil {
-		return fmt.Errorf("%s: %w", archiveName, err)
+	if err := c.write(given, header, content, info); err != nil {
+		return fmt.Errorf("%s: %w", given, err)
 	}
 
 	if !info.IsDir() || c.opts.noRecursion {
 		return nil
 	}
 
-	return c.addChildren(fsPath, archiveName)
+	return c.addChildren(fsPath, given, archiveName)
 }
 
 // write puts one entry in the archive: its header, then its content. A
@@ -203,13 +205,13 @@ func (c *creator) addPath(fsPath, archiveName string, info os.FileInfo) error {
 // the run goes on: archive/tar refuses it before it writes a byte of it and
 // takes the next one, where an error of the archive stays with the writer,
 // which is what Flush tells.
-func (c *creator) write(archiveName string, header *tar.Header, content *os.File, info os.FileInfo) error {
+func (c *creator) write(given string, header *tar.Header, content *os.File, info os.FileInfo) error {
 	if err := c.writer.WriteHeader(header); err != nil {
 		if c.writer.Flush() != nil {
 			return err //nolint:wrapcheck // named by the caller
 		}
 
-		c.reportf("%s: %s; not dumped", archiveName, strings.TrimPrefix(err.Error(), "archive/tar: "))
+		c.reportf("%s: %s; not dumped", given, strings.TrimPrefix(err.Error(), "archive/tar: "))
 
 		return nil
 	}
@@ -222,15 +224,15 @@ func (c *creator) write(archiveName string, header *tar.Header, content *os.File
 		return nil
 	}
 
-	return c.copyContent(content, header, info)
+	return c.copyContent(given, content, header, info)
 }
 
 // addChildren archives a directory's entries, in the directory's order or
 // sorted by name under --sort=name.
-func (c *creator) addChildren(fsPath, archiveName string) error {
+func (c *creator) addChildren(fsPath, given, archiveName string) error {
 	dir, err := xos.Open(fsPath)
 	if err != nil {
-		c.reportf("%s: Cannot open: %v", archiveName, errReason(err))
+		c.reportf("%s: Cannot open: %v", given, errReason(err))
 
 		return nil
 	}
@@ -240,7 +242,7 @@ func (c *creator) addChildren(fsPath, archiveName string) error {
 	_ = dir.Close() // read-only: a close error carries nothing
 
 	if err != nil {
-		c.reportf("%s: Cannot read directory: %v", archiveName, errReason(err))
+		c.reportf("%s: Cannot read directory: %v", given, errReason(err))
 
 		return nil
 	}
@@ -254,23 +256,25 @@ func (c *creator) addChildren(fsPath, archiveName string) error {
 		// Not path.Join: it would clean "./sub" to "sub", and the names are
 		// kept as the member was given.
 		childName := archiveName + "/" + entry.Name()
-		if c.excludes(childName) {
+
+		child := within(given, entry.Name())
+		if excluded(c.opts.excludes, child) {
 			continue
 		}
 
 		info, err := os.Lstat(childPath)
 		if err != nil {
-			c.reportf("%s: Cannot stat: %v", childName, errReason(err))
+			c.reportf("%s: Cannot stat: %v", child, errReason(err))
 
 			continue
 		}
 
-		if err := c.addPath(childPath, childName, info); err != nil {
+		if err := c.addPath(childPath, child, childName, info); err != nil {
 			return err
 		}
 	}
 
-	c.checkUnchanged(fsPath, archiveName, entries)
+	c.checkUnchanged(fsPath, given, entries)
 
 	return nil
 }
@@ -282,10 +286,10 @@ func (c *creator) addChildren(fsPath, archiveName string) error {
 // member changed.
 // Excluded names are no part of the archive and are left out of both
 // readings: what a caller excludes is often what moves.
-func (c *creator) checkUnchanged(fsPath, archiveName string, entries []os.DirEntry) {
+func (c *creator) checkUnchanged(fsPath, given string, entries []os.DirEntry) {
 	dir, err := xos.Open(fsPath)
 	if err != nil {
-		c.changedf("%s: file changed as we read it", archiveName)
+		c.changedf("%s: file changed as we read it", given)
 
 		return
 	}
@@ -294,18 +298,18 @@ func (c *creator) checkUnchanged(fsPath, archiveName string, entries []os.DirEnt
 
 	_ = dir.Close() // read-only: a close error carries nothing
 
-	if err != nil || !slices.Equal(c.archived(archiveName, entries), c.archived(archiveName, again)) {
-		c.changedf("%s: file changed as we read it", archiveName)
+	if err != nil || !slices.Equal(c.archived(given, entries), c.archived(given, again)) {
+		c.changedf("%s: file changed as we read it", given)
 	}
 }
 
 // archived is the names of a directory's entries that are not excluded,
 // sorted.
-func (c *creator) archived(archiveName string, entries []os.DirEntry) []string {
+func (c *creator) archived(given string, entries []os.DirEntry) []string {
 	names := make([]string, 0, len(entries))
 
 	for _, entry := range entries {
-		if !c.excludes(archiveName + "/" + entry.Name()) {
+		if !excluded(c.opts.excludes, within(given, entry.Name())) {
 			names = append(names, entry.Name())
 		}
 	}
@@ -318,16 +322,16 @@ func (c *creator) archived(archiveName string, entries []os.DirEntry) []string {
 // header builds the entry for one path: the file's own metadata, then the
 // options' overrides. A socket has no entry and is nil, and so is the
 // archive itself, met in the tree it is written in.
-func (c *creator) header(fsPath, archiveName string, info os.FileInfo) (*tar.Header, error) {
+func (c *creator) header(fsPath, given, archiveName string, info os.FileInfo) (*tar.Header, error) {
 	if info.Mode()&os.ModeSocket != 0 {
-		fmt.Fprintf(c.stderr, "tar: %s: socket ignored\n", archiveName)
+		fmt.Fprintf(c.stderr, "tar: %s: socket ignored\n", given)
 
 		return nil, nil //nolint:nilnil // no entry, and nothing wrong
 	}
 
 	// By identity, not by name: a hard link to the archive is the archive.
 	if c.archive != nil && os.SameFile(c.archive, info) {
-		fmt.Fprintf(c.stderr, "tar: %s: archive cannot contain itself; not dumped\n", archiveName)
+		fmt.Fprintf(c.stderr, "tar: %s: archive cannot contain itself; not dumped\n", given)
 
 		return nil, nil //nolint:nilnil // no entry, and nothing wrong
 	}
@@ -382,7 +386,7 @@ func (c *creator) header(fsPath, archiveName string, info os.FileInfo) (*tar.Hea
 // grows is cut at that size, one that shrinks is filled with zeros to it.
 // Either is said, as is a file whose size or time is no longer what the
 // header was built from once it is read.
-func (c *creator) copyContent(f *os.File, header *tar.Header, info os.FileInfo) error {
+func (c *creator) copyContent(given string, f *os.File, header *tar.Header, info os.FileInfo) error {
 	copied, err := io.CopyN(c.writer, f, header.Size)
 	if err != nil && !isEOF(err) {
 		return fmt.Errorf("Cannot write: %w", errReason(err))
@@ -393,13 +397,13 @@ func (c *creator) copyContent(f *os.File, header *tar.Header, info os.FileInfo) 
 			return fmt.Errorf("Cannot write: %w", errReason(err))
 		}
 
-		c.changedf("%s: File shrank by %d bytes; padding with zeros", header.Name, missing)
+		c.changedf("%s: File shrank by %d bytes; padding with zeros", given, missing)
 
 		return nil
 	}
 
 	if now, err := f.Stat(); err != nil || now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime()) {
-		c.changedf("%s: file changed as we read it", header.Name)
+		c.changedf("%s: file changed as we read it", given)
 	}
 
 	return nil
