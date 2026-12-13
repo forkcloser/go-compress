@@ -45,7 +45,8 @@ const (
 type member struct {
 	dir  string
 	name string
-	// list is the -T file the names come from; name is empty then.
+	// list is the -T file the names come from, "-" for standard input; name
+	// is empty then.
 	list string
 }
 
@@ -555,7 +556,32 @@ func (o *options) finish() (*options, error) {
 		return nil, usage("Cowardly refusing to create an empty archive")
 	}
 
+	if err := o.oneReaderOfStdin(); err != nil {
+		return nil, err
+	}
+
 	return o, nil
+}
+
+// oneReaderOfStdin refuses a run in which two options read standard input,
+// as GNU tar does: two -T -, or one with an archive that is read from there.
+func (o *options) oneReaderOfStdin() error {
+	lists := 0
+
+	for _, entry := range o.members {
+		if entry.list == stdio {
+			lists++
+		}
+	}
+
+	switch {
+	case lists > 1:
+		return usage("Options '-T' and '-T' both want standard input")
+	case lists == 1 && o.mode != modeCreate && (o.archive == "" || o.archive == stdio):
+		return usage("Options '-f' and '-T' both want standard input")
+	default:
+		return nil
+	}
 }
 
 // parseOwner reads NAME, NAME:ID, :ID or a bare ID. A name without an id is
