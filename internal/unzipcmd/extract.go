@@ -330,7 +330,7 @@ func (e *extractor) file(name string, file *zip.File, mode os.FileMode) {
 			verb = "extracting"
 		}
 
-		fmt.Fprintf(e.stdout, "%11s: %-24s\n", verb, e.display(name))
+		fmt.Fprintf(e.stdout, "%11s: %-22s  \n", verb, e.display(name))
 	}
 }
 
