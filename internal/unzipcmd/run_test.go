@@ -500,7 +500,7 @@ func TestRefusals(t *testing.T) {
 		{[]string{filepath.Join(dir, "plain")}, unzipcmd.ExitArchive, "End-of-central-directory signature not found"},
 		{[]string{"-Y", archive}, unzipcmd.ExitUsage, "invalid option -- 'Y'"},
 		{[]string{"--bogus", archive}, unzipcmd.ExitUsage, "invalid option -- '--bogus'"},
-		{[]string{archive, "-d"}, unzipcmd.ExitUsage, "-d requires a directory"},
+		{[]string{archive, "-d"}, unzipcmd.ExitUsage, "must specify directory to which to extract with -d option"},
 		{[]string{}, unzipcmd.ExitUsage, "Usage: unzip"},
 	} {
 		status, _, stderr := run(t, tc.args...)

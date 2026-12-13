@@ -45,6 +45,12 @@ func Run(args []string, stdout, stderr io.Writer, version string) int {
 		stderr = stdout
 	}
 
+	if errors.Is(err, errNoExdir) {
+		fmt.Fprintf(stderr, "error:  %v\n", err)
+
+		return ExitUsage
+	}
+
 	if err != nil {
 		fmt.Fprintf(stderr, "unzip:  %v\n%s", err, helpText)
 
