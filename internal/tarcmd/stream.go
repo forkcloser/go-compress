@@ -17,7 +17,6 @@ import (
 	"github.com/forkcloser/go-compress/gzip"
 	"github.com/forkcloser/go-compress/internal/codec"
 	"github.com/forkcloser/go-compress/internal/constants"
-	"github.com/forkcloser/go-compress/internal/gzipfile"
 	"github.com/forkcloser/go-compress/lz4"
 	"github.com/forkcloser/go-compress/xz"
 	"github.com/forkcloser/go-compress/zstd"
@@ -281,7 +280,7 @@ func openReader(wrap compression, program string, zstdWindow uint64, reader io.R
 	case compressNone, compressAuto:
 		return plain{buffered}, nil
 	case compressGzip:
-		return codec.Reader(gzipMembers, buffered)
+		return gzip.NewReader(buffered)
 	case compressXz:
 		return xz.NewReader(buffered)
 	case compressBzip2:
@@ -331,23 +330,10 @@ func isEOF(err error) bool {
 	return err == io.EOF //nolint:errorlint // by identity, as above
 }
 
-// gzipMembers is the gzip decoder of an archive read: gzip's own reading of
-// a file, which takes zeros after the stream for padding, where the
-// library's takes them for a member that fails.
-func gzipMembers(r io.Reader) (io.ReadCloser, error) {
-	reader, err := gzipfile.NewReader(r, errTrailingGarbage)
-	if err != nil {
-		return nil, fmt.Errorf("gzip decoder: %w", err)
-	}
-
-	return codec.ReadAhead(reader), nil
-}
-
 var (
-	errTrailingGarbage = errors.New("trailing garbage")
-	errUnexpectedEOF   = errors.New("Unexpected EOF in archive")
-	errNotAnArchive    = errors.New("This does not look like a tar archive")
-	errInvalidHeader   = errors.New("Invalid header in archive")
+	errUnexpectedEOF = errors.New("Unexpected EOF in archive")
+	errNotAnArchive  = errors.New("This does not look like a tar archive")
+	errInvalidHeader = errors.New("Invalid header in archive")
 )
 
 // archiveError words an error of the archive's reader, as GNU tar does
