@@ -43,7 +43,8 @@ func notAnArchive(t *testing.T) string {
 // TestContractATestSaysEverythingOnStandardOutput: under -t nothing goes to
 // standard error. What -l writes there of a command line or an archive it
 // cannot use, -t writes on standard output, in its place, wherever -t
-// stands among the options; so with the caution about -n and -o.
+// stands among the options, which end at the archive's name; so with the
+// caution about -n and -o.
 func TestContractATestSaysEverythingOnStandardOutput(t *testing.T) {
 	t.Parallel()
 
@@ -57,14 +58,9 @@ func TestContractATestSaysEverythingOnStandardOutput(t *testing.T) {
 
 		for _, args := range [][]string{
 			slices.Concat([]string{"-t"}, rest),
-			slices.Concat(rest, []string{"-t"}),
 			slices.Concat([]string{"-lt"}, rest),
+			slices.Concat([]string{"-l", "-t"}, rest),
 		} {
-			// A -d that ends the line has to stay the last word.
-			if name == "-d without a directory" && args[len(args)-1] == "-t" {
-				continue
-			}
-
 			status, stdout, stderr := run(t, args...)
 			if status != wantStatus || stderr != "" || stdout != listed+said {
 				t.Errorf("%s: unzip %v: exit %d\nstdout %q\nstderr %q\nwant exit %d and on stdout %q",

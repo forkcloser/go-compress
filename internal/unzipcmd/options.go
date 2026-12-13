@@ -35,18 +35,20 @@ type options struct {
 	excludes  []string
 }
 
-// parse reads the options and operands, which interleave: the first operand
-// is the archive, the rest are members, or excludes once -x was seen. It
-// reads to the end whatever it refuses, and its error is the first: where
-// the error is said depends on an option that may follow it.
+// parse reads the command line as Info-ZIP does: options up to the first
+// word that is not one, which is the archive, and after it member names,
+// "-x" and "-d" alone. An option letter after the archive's name is a
+// member's name: "unzip a.zip -o" extracts the member "-o".
 func parse(args []string) (*options, error) {
 	opts := &options{}
-	excluding := false
 
 	var refused error
 
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
+	rest := args
+
+	for len(rest) > 0 && opts.archive == "" {
+		arg := rest[0]
+		rest = rest[1:]
 
 		switch {
 		case arg == "--help":
@@ -54,20 +56,52 @@ func parse(args []string) (*options, error) {
 		case strings.HasPrefix(arg, "--"):
 			refused = first(refused, fmt.Errorf("%w -- '%s'", errUsage, arg))
 		case len(arg) > 1 && arg[0] == '-':
-			consumed, err := opts.cluster(arg[1:], args[i+1:], &excluding)
+			consumed, err := opts.cluster(arg[1:], rest)
 			refused = first(refused, err)
 
-			i += consumed
-		case opts.archive == "":
-			opts.archive = arg
-		case excluding:
-			opts.excludes = append(opts.excludes, arg)
+			rest = rest[consumed:]
 		default:
-			opts.members = append(opts.members, arg)
+			opts.archive = arg
 		}
 	}
 
-	return opts, refused
+	return opts, first(refused, opts.operands(rest))
+}
+
+// operands reads the words after the archive's name: members, and after
+// "-x" excludes. A word that begins with "-d" is the directory to extract
+// into, its rest or the next word, when none was given yet; once one was,
+// such a word is a name like any other, and so is a second "-x".
+func (o *options) operands(words []string) error {
+	excluding, into := false, o.exdir != ""
+
+	for index := 0; index < len(words); index++ {
+		word := words[index]
+
+		switch {
+		case !into && strings.HasPrefix(word, "-d"):
+			into = true
+
+			if o.exdir = word[len("-d"):]; o.exdir != "" {
+				continue
+			}
+
+			index++
+			if index == len(words) {
+				return fmt.Errorf("%w: -d requires a directory", errUsage)
+			}
+
+			o.exdir = words[index]
+		case excluding:
+			o.excludes = append(o.excludes, word)
+		case word == "-x":
+			excluding = true
+		default:
+			o.members = append(o.members, word)
+		}
+	}
+
+	return nil
 }
 
 // first is the refusal to report: the earlier one.
@@ -82,7 +116,7 @@ func first(earlier, later error) error {
 // cluster applies a run of short options; -d takes the rest of the cluster
 // or the next word as the directory, and the result is how many following
 // words were consumed, with the first letter refused.
-func (o *options) cluster(letters string, following []string, excluding *bool) (int, error) {
+func (o *options) cluster(letters string, following []string) (int, error) {
 	var refused error
 
 	for i, letter := range letters {
@@ -105,7 +139,8 @@ func (o *options) cluster(letters string, following []string, excluding *bool) (
 		case 'h':
 			o.help = true
 		case 'x':
-			*excluding = true
+			// Extraction, which is what is done unasked: the list of
+			// excludes begins at an "-x" after the archive's name.
 		case 'd':
 			if rest := letters[i+1:]; rest != "" {
 				o.exdir = rest
