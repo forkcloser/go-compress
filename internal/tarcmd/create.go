@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -217,7 +218,7 @@ func (c *creator) addPath(fsPath, given string, info os.FileInfo) error {
 	}
 
 	if err := c.write(given, header, content, info); err != nil {
-		return fmt.Errorf("%s: %w", given, err)
+		return err
 	}
 
 	if !info.IsDir() || c.opts.noRecursion {
@@ -231,11 +232,11 @@ func (c *creator) addPath(fsPath, given string, info os.FileInfo) error {
 // header the format cannot carry is the entry's own error, reported, and
 // the run goes on: archive/tar refuses it before it writes a byte of it and
 // takes the next one, where an error of the archive stays with the writer,
-// which is what Flush tells.
+// which is what Flush tells. The error returned is the archive's.
 func (c *creator) write(given string, header *tar.Header, content *os.File, info os.FileInfo) error {
 	if err := c.writer.WriteHeader(header); err != nil {
 		if c.writer.Flush() != nil {
-			return err //nolint:wrapcheck // named by the caller
+			return cannotWrite(c.opts, err)
 		}
 
 		c.reportf("%s: %s; not dumped", given, strings.TrimPrefix(err.Error(), "archive/tar: "))
@@ -420,16 +421,27 @@ func (c *creator) header(fsPath, given string, info os.FileInfo) (*tar.Header, e
 // becomes of the file meanwhile, so the archive stays well-formed: one that
 // grows is cut at that size, one that shrinks is filled with zeros to it.
 // Either is said, as is a file whose size or time is no longer what the
-// header was built from once it is read.
+// header was built from once it is read. A file that cannot be read to its
+// end is the entry's own error, filled with zeros too, and the run goes on;
+// the error returned is the archive's.
 func (c *creator) copyContent(given string, f *os.File, header *tar.Header, info os.FileInfo) error {
-	copied, err := io.CopyN(c.writer, f, header.Size)
+	from := &source{file: f}
+
+	copied, err := io.CopyN(c.writer, from, header.Size)
+	if from.err != nil {
+		c.reportf("%s: Read error at byte %d, while reading %s: %v",
+			given, copied, plural(from.asked, "byte"), errReason(from.err))
+
+		return c.pad(header.Size - copied)
+	}
+
 	if err != nil && !isEOF(err) {
-		return fmt.Errorf("Cannot write: %w", errReason(err))
+		return cannotWrite(c.opts, err)
 	}
 
 	if missing := header.Size - copied; missing > 0 {
-		if _, err := io.CopyN(c.writer, zeros{}, missing); err != nil {
-			return fmt.Errorf("Cannot write: %w", errReason(err))
+		if err := c.pad(missing); err != nil {
+			return err
 		}
 
 		c.changedf("%s: File shrank by %d bytes; padding with zeros", given, missing)
@@ -442,6 +454,47 @@ func (c *creator) copyContent(given string, f *os.File, header *tar.Header, info
 	}
 
 	return nil
+}
+
+// source is the file an entry is read from, and the error its reading
+// ended with: io.CopyN does not tell it from the archive's.
+type source struct {
+	file  io.Reader
+	err   error
+	asked int // the size of the read that failed
+}
+
+func (s *source) Read(p []byte) (int, error) {
+	n, err := s.file.Read(p)
+	if err != nil && !isEOF(err) {
+		s.err, s.asked = err, len(p)
+	}
+
+	return n, err //nolint:wrapcheck // the file's own, told above
+}
+
+// plural is a count and what it counts, as GNU tar words it in English.
+func plural(count int, unit string) string {
+	if count == 1 {
+		return "1 " + unit
+	}
+
+	return strconv.Itoa(count) + " " + unit + "s"
+}
+
+// pad fills an entry with zeros to the size its header states.
+func (c *creator) pad(missing int64) error {
+	if _, err := io.CopyN(c.writer, zeros{}, missing); err != nil {
+		return cannotWrite(c.opts, err)
+	}
+
+	return nil
+}
+
+// cannotWrite is the archive's own failure, which ends the run: it names
+// the archive, as GNU tar does, and not the member being written.
+func cannotWrite(opts *options, err error) error {
+	return fmt.Errorf("%s: Cannot write: %w", archiveName(opts), errReason(err))
 }
 
 // zeros reads as zeros without end.
