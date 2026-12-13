@@ -25,8 +25,8 @@ import (
 
 // NewReader returns a reader that decompresses the zstd stream r holds. Its
 // errors are compress's classes: ErrCorrupt for a stream the decoder refuses
-// or cut short, ErrSource for a failure of r, ErrClosed for a Read after
-// Close.
+// or cut short, one of no bytes included, ErrSource for a failure of r,
+// ErrClosed for a Read after Close.
 func NewReader(r io.Reader) (io.ReadCloser, error) {
 	return codec.Reader(codec.Zstd, r)
 }
