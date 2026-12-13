@@ -2,9 +2,14 @@ package tarcmd_test
 
 import (
 	"archive/tar"
+	"errors"
+	"io/fs"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -50,7 +55,56 @@ func emptied(t *testing.T) string {
 	return dir
 }
 
-// extractedModes are the permissions of the archive's directories under dir.
+// standing makes the archive's directories under dir before any run, each
+// with permissions its entry does not have, one of them with the sticky bit,
+// which no entry has.
+func standing(t *testing.T, dir string) {
+	t.Helper()
+
+	for name, mode := range map[string]os.FileMode{
+		"open": 0o700, "plain": 0o700, "priv": 0o755 | os.ModeSticky, "ro": 0o755,
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// lateDir is an archive whose directory comes after the file in it, with a
+// mode the umask alone would not leave.
+func lateDir(t *testing.T) []byte {
+	t.Helper()
+
+	return crafted(t,
+		&tar.Header{Typeflag: tar.TypeReg, Name: "priv/f", Mode: 0o644},
+		&tar.Header{Typeflag: tar.TypeDir, Name: "priv/", Mode: 0o700})
+}
+
+// umaskLeaves is what the umask leaves of a mode: the permissions of a
+// directory made with all of its bits.
+func umaskLeaves(t *testing.T) os.FileMode {
+	t.Helper()
+
+	probe := filepath.Join(t.TempDir(), "probe")
+	if err := os.Mkdir(probe, 0o777); err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := os.Stat(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return info.Mode().Perm()
+}
+
+// extractedModes are the permissions of the archive's directories under dir,
+// and their sticky bit.
 func extractedModes(t *testing.T, dir string) map[string]os.FileMode {
 	t.Helper()
 
@@ -62,7 +116,30 @@ func extractedModes(t *testing.T, dir string) map[string]os.FileMode {
 			t.Fatal(err)
 		}
 
-		got[name] = info.Mode().Perm()
+		got[name] = info.Mode() & (os.ModePerm | os.ModeSticky)
+	}
+
+	return got
+}
+
+// presentModes are extractedModes of those of the archive's directories that
+// are under dir.
+func presentModes(t *testing.T, dir string) map[string]os.FileMode {
+	t.Helper()
+
+	got := map[string]os.FileMode{}
+
+	for name := range dirModes() {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got[name] = info.Mode() & (os.ModePerm | os.ModeSticky)
 	}
 
 	return got
@@ -75,24 +152,12 @@ func extractedModes(t *testing.T, dir string) map[string]os.FileMode {
 func TestContractDirectoryModeWithoutSamePermissions(t *testing.T) {
 	t.Parallel()
 
-	archive, dir := modedDirs(t), emptied(t)
-
-	// What the umask leaves of a mode: that of a directory made with all
-	// of its bits.
-	probe := filepath.Join(t.TempDir(), "probe")
-	if err := os.Mkdir(probe, 0o777); err != nil {
-		t.Fatal(err)
-	}
-
-	info, err := os.Stat(probe)
-	if err != nil {
-		t.Fatal(err)
-	}
+	archive, dir, left := modedDirs(t), emptied(t), umaskLeaves(t)
 
 	mustRun(t, archive, "-xf", "-", "-C", dir)
 
 	for name, got := range extractedModes(t, dir) {
-		if want := dirModes()[name] & info.Mode().Perm(); got != want {
+		if want := dirModes()[name] & left; got != want {
 			t.Errorf("%s: mode %v, want %v", name, got, want)
 		}
 	}
@@ -123,6 +188,138 @@ func TestContractInteropDirectoryModeWithoutSamePermissions(t *testing.T) {
 	for name, got := range extractedModes(t, ours) {
 		if got != want[name] {
 			t.Errorf("%s: mode %v, GNU tar's %v", name, got, want[name])
+		}
+	}
+}
+
+// TestContractExistingDirectoryMode: without -p a directory that is there
+// before its entry is extracted gets the entry's permissions less the
+// umask, as one the run creates does, and keeps what else its mode has;
+// so does a directory made for a file that comes before its entry. Under
+// -p it gets the entry's mode, all of it.
+func TestContractExistingDirectoryMode(t *testing.T) {
+	t.Parallel()
+
+	archive, dir, left := modedDirs(t), emptied(t), umaskLeaves(t)
+
+	standing(t, dir)
+	mustRun(t, archive, "-xf", "-", "-C", dir)
+
+	for name, got := range extractedModes(t, dir) {
+		want := dirModes()[name] & left
+		if name == "priv" {
+			want |= os.ModeSticky
+		}
+
+		if got != want {
+			t.Errorf("%s: mode %v, want %v", name, got, want)
+		}
+	}
+
+	late := emptied(t)
+
+	mustRun(t, lateDir(t), "-xf", "-", "-C", late)
+
+	info, err := os.Stat(filepath.Join(late, "priv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := info.Mode().Perm(), 0o700&left; got != want {
+		t.Errorf("a directory after its file: mode %v, want %v", got, want)
+	}
+
+	same := emptied(t)
+
+	standing(t, same)
+	mustRun(t, archive, "-xpf", "-", "-C", same)
+
+	for name, got := range extractedModes(t, same) {
+		if want := dirModes()[name]; got != want {
+			t.Errorf("-p, %s: mode %v, want %v", name, got, want)
+		}
+	}
+}
+
+// TestContractInteropExistingDirectoryMode: GNU tar leaves the same modes
+// on directories that were there, with -p and without, and on one that
+// comes after its file.
+func TestContractInteropExistingDirectoryMode(t *testing.T) {
+	t.Parallel()
+
+	system := gnuTar(t)
+	archive := filepath.Join(t.TempDir(), "modes.tar")
+	late := filepath.Join(t.TempDir(), "late.tar")
+
+	if err := os.WriteFile(archive, modedDirs(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(late, lateDir(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, args := range [][]string{{"-xf", archive}, {"-xpf", archive}, {"-xf", late}} {
+		ours, theirs := emptied(t), emptied(t)
+
+		if args[1] == archive {
+			standing(t, ours)
+			standing(t, theirs)
+		}
+
+		mustRun(t, nil, append(args, "-C", ours)...)
+		gnu(t, system, append(args, "-C", theirs)...)
+
+		if got, want := presentModes(t, ours), presentModes(t, theirs); !maps.Equal(got, want) {
+			t.Errorf("%v: modes %v, GNU tar's %v", args, got, want)
+		}
+	}
+}
+
+// underUmask names, for the child TestContractDirectoryModeFollowsTheUmask
+// starts, the directories it is to extract into.
+const underUmask = "TARCMD_TEST_UNDER_UMASK"
+
+// TestContractDirectoryModeFollowsTheUmask: the umask a directory's
+// permissions lose is the one the command was started with, whatever it
+// is: in a process started with another, directories made and directories
+// found lose that one's bits.
+func TestContractDirectoryModeFollowsTheUmask(t *testing.T) {
+	if dirs := os.Getenv(underUmask); dirs != "" {
+		for dir := range strings.SplitSeq(dirs, string(os.PathListSeparator)) {
+			mustRun(t, modedDirs(t), "-xf", "-", "-C", dir)
+		}
+
+		return
+	}
+
+	t.Parallel()
+
+	_ = modedDirs(t) // skips where a directory has no mode
+
+	made, found := emptied(t), emptied(t)
+
+	standing(t, found)
+
+	child := exec.CommandContext(t.Context(), "sh", "-c", `umask 027 && exec "$0" "$@"`,
+		os.Args[0], "-test.run=^TestContractDirectoryModeFollowsTheUmask$")
+
+	child.Env = append(os.Environ(), underUmask+"="+made+string(os.PathListSeparator)+found)
+
+	if out, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+
+	for _, dir := range []string{made, found} {
+		for name, got := range extractedModes(t, dir) {
+			want := dirModes()[name] &^ 0o027
+			if dir == found && name == "priv" {
+				want |= os.ModeSticky
+			}
+
+			if got != want {
+				t.Errorf("%s: mode %v, want %v", name, got, want)
+			}
 		}
 	}
 }
