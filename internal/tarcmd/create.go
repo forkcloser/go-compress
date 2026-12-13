@@ -29,7 +29,9 @@ type creator struct {
 	stderr  io.Writer
 	archive os.FileInfo // the file the archive is written to, nil when it is not a regular file
 
-	removed map[string]bool // the prefixes member names lost, each said once
+	alone   bool               // one name was given, and no list: a file with one name comes once
+	links   map[fileID]string  // the name given of each file that may come again under another
+	removed map[[2]string]bool // the prefixes names lost, each said once of each kind of name
 	failed  bool
 	changed bool // a member changed while it was read: the archive is whole, and not the tree
 }
@@ -128,24 +130,43 @@ func within(given, entry string) string {
 	return strings.TrimSuffix(given, "/") + "/" + entry
 }
 
-// memberName is the name an entry gets in the archive, GNU tar's safer
-// suffix of the name given: what follows its last ".." element and the
-// slashes after that, or its leading slashes, and "." when nothing does.
-// Each prefix removed is said once. Under -P the name is as given.
+// fileID is a file, whatever it is named: the volume it is on and what the
+// volume knows it as, each a number of the type the system has for it.
+type fileID struct {
+	volume, file any
+}
+
+// The two kinds of name an archive carries, as the removal of a prefix
+// says them.
+const (
+	memberNames = "member names"
+	linkTargets = "hard link targets"
+)
+
+// memberName is the name an entry gets in the archive: see safer.
 func (c *creator) memberName(given string) string {
+	return c.safer(given, memberNames)
+}
+
+// safer is the name the archive carries for the name given, GNU tar's
+// safer suffix of it: what follows its last ".." element and the slashes
+// after that, or its leading slashes, and "." when nothing does. Each
+// prefix removed is said once of each kind of name. Under -P the name is
+// as given.
+func (c *creator) safer(given, kind string) string {
 	if c.opts.absoluteNames {
 		return given
 	}
 
 	prefix := given[:unsafePrefix(given)]
-	if prefix != "" && !c.removed[prefix] {
+	if said := [2]string{kind, prefix}; prefix != "" && !c.removed[said] {
 		if c.removed == nil {
-			c.removed = map[string]bool{}
+			c.removed = map[[2]string]bool{}
 		}
 
-		c.removed[prefix] = true
+		c.removed[said] = true
 
-		fmt.Fprintf(c.stderr, "tar: Removing leading `%s' from member names\n", prefix)
+		fmt.Fprintf(c.stderr, "tar: Removing leading `%s' from %s\n", prefix, kind)
 	}
 
 	if prefix == given {
@@ -234,7 +255,18 @@ func (c *creator) addPath(fsPath, given string, info os.FileInfo) error {
 // the run goes on: archive/tar refuses it before it writes a byte of it and
 // takes the next one, where an error of the archive stays with the writer,
 // which is what Flush tells. The error returned is the archive's.
+//
+// A file that came before under another name is a hard link to that one,
+// and has no content of its own.
 func (c *creator) write(given string, header *tar.Header, content *os.File, info os.FileInfo) error {
+	file, counted := c.counted(info, content)
+
+	first, again := c.links[file]
+	if counted && again {
+		header.Typeflag, header.Linkname, header.Size = tar.TypeLink, c.safer(first, linkTargets), 0
+		content = nil
+	}
+
 	if err := c.writer.WriteHeader(header); err != nil {
 		if c.writer.Flush() != nil {
 			return cannotWrite(c.opts, err)
@@ -245,19 +277,15 @@ func (c *creator) write(given string, header *tar.Header, content *os.File, info
 		return nil
 	}
 
-	if c.opts.verbosity > 0 {
-		shown := given
-		if info.IsDir() {
-			shown = slashed(given)
+	c.show(given, header, info)
+
+	// Once it has an entry: a link to a name the archive lacks is no link.
+	if counted && !again {
+		if c.links == nil {
+			c.links = map[fileID]string{}
 		}
 
-		if c.opts.verbosity > 1 {
-			line := *header
-			line.Name = shown
-			c.lines.print(&line)
-		} else {
-			fmt.Fprintln(c.verbose, quote(shown, c.opts.wide))
-		}
+		c.links[file] = given
 	}
 
 	if content == nil {
@@ -265,6 +293,42 @@ func (c *creator) write(given string, header *tar.Header, content *os.File, info
 	}
 
 	return c.copyContent(given, content, header, info)
+}
+
+// show is -v: the entry's name, a directory's with its slash, and under a
+// second -v its line.
+func (c *creator) show(given string, header *tar.Header, info os.FileInfo) {
+	if c.opts.verbosity == 0 {
+		return
+	}
+
+	shown := given
+	if info.IsDir() {
+		shown = slashed(given)
+	}
+
+	if c.opts.verbosity == 1 {
+		fmt.Fprintln(c.verbose, quote(shown, c.opts.wide))
+
+		return
+	}
+
+	line := *header
+	line.Name = shown
+	c.lines.print(&line)
+}
+
+// counted is the file's identity when it may come again under another
+// name: a file with more names than one, and any file when more names than
+// one were given, as two of them may be one. Never a directory.
+func (c *creator) counted(info os.FileInfo, content *os.File) (fileID, bool) {
+	if info.IsDir() {
+		return fileID{}, false
+	}
+
+	file, several, ok := identity(info, content)
+
+	return file, ok && (several || !c.alone)
 }
 
 // addChildren archives a directory's entries, in the directory's order or

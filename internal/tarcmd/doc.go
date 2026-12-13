@@ -28,6 +28,12 @@
 // --same-owner, which GNU tar takes and which is its default for the
 // superuser, is a usage error.
 //
+// A file that comes under a second name, a hard link or a name given
+// twice, is archived once: the second entry is a hard link to the first,
+// as GNU tar's is. What the link's target loses of that first name is said
+// when the link is archived, where GNU tar says it of every file it notes
+// as one that may come again, whether or not it does.
+//
 // A member the format cannot carry is reported and left out, and the run
 // goes on: under --format=ustar, a name that is not ASCII or is too long to
 // split, and an owner or a group too large for its field.

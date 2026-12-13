@@ -217,6 +217,7 @@ func create(opts *options, stdin io.Reader, stdout *lines, stderr io.Writer) (fa
 		// The owners as the entry has them: no names under --numeric-owner.
 		lines:   longLines{out: verbose, wide: opts.wide},
 		archive: regular(out),
+		alone:   len(opts.members) == 1 && opts.members[0].list == "",
 	}
 
 	for _, m := range opts.members {
