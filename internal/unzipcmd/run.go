@@ -53,6 +53,14 @@ func Run(args []string, stdout, stderr io.Writer, version string) int {
 		return ExitOK
 	}
 
+	// Of -l, -t and -p Info-ZIP refuses the one pair that cannot both be
+	// done, and says so where a test says everything: on standard output.
+	if opts.test && opts.pipe {
+		fmt.Fprintf(stdout, "error:  -fn or any combination of -c, -l, -p, -t, -u and -v options invalid\n%s", helpText)
+
+		return ExitUsage
+	}
+
 	// Of -n and -o together -n is the one, wherever each stands: the one
 	// that loses is the one that would have replaced a file.
 	if opts.never && opts.overwrite {
@@ -83,14 +91,16 @@ func Run(args []string, stdout, stderr io.Writer, version string) int {
 		left = ExitNoMatch
 	}
 
+	// -l gives way to -t and to -p, as in Info-ZIP: asked with one of them,
+	// it is the test or the pipe that runs.
 	switch {
-	case opts.list:
-		// A listing says nothing of a pattern.
-		return worse(list(files, stdout), left)
 	case opts.test:
 		return test(name, files, unmatched, left, stdout, opts.quiet)
 	case opts.pipe:
 		return cautions(stderr, unmatched, worse(pipe(files, stdout, stderr), left))
+	case opts.list:
+		// A listing says nothing of a pattern.
+		return worse(list(files, stdout), left)
 	default:
 		return cautions(stderr, unmatched, worse(extract(opts, files, stdout, stderr), left))
 	}
