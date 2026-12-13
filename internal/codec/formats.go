@@ -21,6 +21,7 @@ import (
 	gobzip2 "compress/bzip2"
 	"fmt"
 	"io"
+	"sync/atomic"
 
 	kgzip "github.com/klauspost/compress/gzip"
 	kzstd "github.com/klauspost/compress/zstd"
@@ -39,6 +40,12 @@ import (
 func Gzip(r io.Reader) (io.ReadCloser, error) {
 	decoder, err := kgzip.NewReader(r)
 	if err != nil {
+		// No byte at all is the decoder's io.EOF: a stream cut short like
+		// any other, and no end of anything.
+		if err == io.EOF { //nolint:errorlint // the decoder's own io.EOF, which it does not wrap
+			err = io.ErrUnexpectedEOF
+		}
+
 		return nil, fmt.Errorf("gzip decoder: %w", err)
 	}
 
@@ -122,12 +129,14 @@ func Zstd(r io.Reader) (io.ReadCloser, error) {
 // is what keeps a Close from another goroutine off a Read in flight.
 func ZstdWithin(window uint64) func(io.Reader) (io.ReadCloser, error) {
 	return func(r io.Reader) (io.ReadCloser, error) {
-		decoder, err := kzstd.NewReader(r, kzstd.WithDecoderMaxWindow(window))
+		source := &given{reader: r}
+
+		decoder, err := kzstd.NewReader(source, kzstd.WithDecoderMaxWindow(window))
 		if err != nil {
 			return nil, fmt.Errorf("zstd decoder: %w", err)
 		}
 
-		return ReadAhead(&zstdReader{decoder: decoder}), nil
+		return ReadAhead(&zstdReader{decoder: decoder, source: source}), nil
 	}
 }
 
@@ -141,13 +150,38 @@ func ZstdWriter(w io.Writer) (io.WriteCloser, error) {
 	return encoder, nil
 }
 
+// given is a reader that says whether it gave a byte; the decoder reads it
+// on a goroutine of its own.
+type given struct {
+	reader io.Reader
+	any    atomic.Bool
+}
+
+func (g *given) Read(p []byte) (int, error) {
+	n, err := g.reader.Read(p)
+	if n > 0 {
+		g.any.Store(true)
+	}
+
+	return n, err //nolint:wrapcheck // the source's own error, for the decoder to report
+}
+
 // zstdReader adapts the zstd decoder to io.ReadCloser.
 type zstdReader struct {
 	decoder *kzstd.Decoder
+	source  *given
 }
 
 func (r *zstdReader) Read(p []byte) (int, error) {
-	return r.decoder.Read(p) //nolint:wrapcheck // the decoder's own error, for Reader to class
+	n, err := r.decoder.Read(p)
+
+	// The decoder takes no byte at all for a stream of nothing; a zstd
+	// stream is one frame at least, and the zstd tool refuses the same.
+	if err == io.EOF && !r.source.any.Load() { //nolint:errorlint // the decoder's own io.EOF, which it does not wrap
+		err = io.ErrUnexpectedEOF
+	}
+
+	return n, err
 }
 
 func (r *zstdReader) Close() error {
