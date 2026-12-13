@@ -278,8 +278,8 @@ func extract(opts *options, stdin io.Reader, stdout, stderr io.Writer) (bool, er
 		return unpacker.failed, err
 	}
 
-	if err := reader.Close(); err != nil && !isEOF(err) {
-		return unpacker.failed, fmt.Errorf("%s: %w", archiveName(opts), err)
+	if err := finish(opts, reader); err != nil {
+		return unpacker.failed, err
 	}
 
 	return unpacker.failed, nil
@@ -326,8 +326,8 @@ func list(opts *options, stdin io.Reader, stdout, stderr io.Writer) (bool, error
 		return printer.failed, err
 	}
 
-	if err := reader.Close(); err != nil && !isEOF(err) {
-		return printer.failed, fmt.Errorf("%s: %w", archiveName(opts), err)
+	if err := finish(opts, reader); err != nil {
+		return printer.failed, err
 	}
 
 	return printer.failed, nil
