@@ -105,6 +105,8 @@ func TestContractPatternTime(t *testing.T) {
 	}{
 		{strings.Repeat("a", 200), "*a*a*a*a*a*a*a*a*b"},
 		{strings.Repeat("a/", 30000) + "b", "*/*/*.c"},
+		{strings.Repeat("a", 200), "*[a]*[a]*[a]*[a]*[a]*[a]*[a]*[a]*b"},
+		{strings.Repeat("a", 30000), "*" + strings.Repeat("[a-z]", 2000) + "b"},
 	} {
 		archive := build(t, filepath.Join(dir, "long.zip"), member{name: tc.name, data: "1"})
 		done := make(chan int)

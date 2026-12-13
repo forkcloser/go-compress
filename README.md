@@ -89,11 +89,12 @@ guessing.
   statuses are Info-ZIP's: 12 for nothing to do, 16 for a usage error, 18
   for an input that could not be read.
 - **unzip**: `unzip [-options] archive[.zip] [member ...] [-x member ...]
-  [-d dir]` with `-q`, `-o`, `-n`, `-l`, `-t`, `-p`, `-j`; patterns take `*`
-  and `?`. Extraction goes through `os.Root` like tar's. Exit statuses are
-  Info-ZIP's: 1 after a warning, 9 for a missing archive, 10 for a usage
-  error, 11 when no member matched; an encrypted member is skipped (5), as
-  is one of a compression method it cannot read (81).
+  [-d dir]` with `-q`, `-o`, `-n`, `-l`, `-t`, `-p`, `-j`; patterns take `*`,
+  `?`, a bracket list such as `[a-f]` or `[!abc]`, and a backslash that makes
+  the next character itself. Extraction goes through `os.Root` like tar's.
+  Exit statuses are Info-ZIP's: 1 after a warning, 9 for a missing archive,
+  10 for a usage error, 11 when no member matched; an encrypted member is
+  skipped (5), as is one of a compression method it cannot read (81).
 
 xz's compression ratio is forkcloser/go-xz's, below the C tool's at the same
 preset; decoding is at parity.
