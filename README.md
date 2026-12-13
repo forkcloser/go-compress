@@ -57,7 +57,8 @@ guessing.
   `--exclude`, `--delay-directory-restore`, `--no-delay-directory-restore`,
   `--force-local`, and `--gunzip` and `--ungzip` for `-z`. The old-style first argument
   (`xf`, `cvzf`) and clustered short options work as in GNU tar, and a long
-  option may be given as any unambiguous prefix of its name (`--strip 1`); a read
+  option may be given as any prefix of its name GNU tar takes, which is one
+  that begins no other option of GNU tar's (`--strip 1`, and not `--li`); a read
   without a compression flag picks the decoder by magic, and a known
   compressor given to `-I` (`zstd`, `zstdmt`, `unzstd`, `gzip`, `xz`, …) is
   the built-in codec, any other a filter run with `-d` to read. A zstd

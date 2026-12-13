@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -243,9 +244,9 @@ func (o *options) shortWithValue(letter rune, value string) error {
 }
 
 // long applies one long option, given without its dashes, with its value
-// after '=' or in the next word; the name may be any unambiguous prefix of
-// an option's, as getopt_long takes it for GNU tar and as bsdtar takes it.
-// It returns how many following words it consumed.
+// after '=' or in the next word; the name may be any prefix of an option's
+// that getopt_long takes for GNU tar. It returns how many following words
+// it consumed.
 func (o *options) long(spec string, following []string) (int, error) {
 	given, value, hasValue := strings.Cut(spec, "=")
 	if given == "" {
@@ -279,24 +280,36 @@ func (o *options) long(spec string, following []string) (int, error) {
 	return 1, withValue(o, following[0])
 }
 
-// resolveLong is the long option the given text names: a whole name, or
-// the one it is a prefix of, as getopt_long takes it for GNU tar and as
-// bsdtar takes it.
+// resolveLong is the long option of this command the given text names: a
+// whole name, or the one it is a prefix of among all the options GNU tar
+// has, as getopt_long takes it there. A prefix GNU tar finds ambiguous is
+// ambiguous here though one option of this command begins with it, and an
+// option of GNU tar's this command does not take is refused under its name,
+// as one it does not support: unrecognized is a name GNU tar has not.
 func resolveLong(given string) (string, error) {
 	flags, withValue := longFlags(), longWithValue()
-	names := make([]string, 0, len(flags)+len(withValue))
+	names := gnuLong()
 
 	for name := range flags {
-		names = append(names, name)
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
 	}
 
 	for name := range withValue {
-		names = append(names, name)
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
 	}
 
 	name, diag := longopt.Resolve(given, names)
 	if diag != "" {
 		return "", usage("%s", diag)
+	}
+
+	_, isFlag := flags[name]
+	if _, takesValue := withValue[name]; !isFlag && !takesValue {
+		return "", usage("option --%s is not supported", name)
 	}
 
 	return name, nil
