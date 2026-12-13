@@ -20,7 +20,9 @@
 // --list, on the command line or in -T files, select the entries taken: a
 // name as the archive carries it, or a directory with everything under it;
 // one no entry carries is reported and the status is 2. A sparse member is
-// extracted with its holes left as holes. An entry is extracted as the
+// extracted with its holes left as holes. A symbolic link is extracted
+// with the time its entry states, but on Windows, where it keeps the time
+// it was made at. An entry is extracted as the
 // user who runs the command, whoever owns it in the archive and whoever
 // that user is: --no-same-owner is accepted as what is done, and
 // --same-owner, which GNU tar takes and which is its default for the

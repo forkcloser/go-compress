@@ -49,6 +49,8 @@ golangci:
               - github.com/forkcloser/go-xos
               # Whether a command's standard output is a terminal.
               - golang.org/x/term
+              # A symbolic link's own time, which os and syscall do not set.
+              - golang.org/x/sys/unix
       forbidigo:
         forbid:
           # The library sees readers and writers only, and a command opens a
