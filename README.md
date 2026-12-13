@@ -13,8 +13,8 @@ One module, one set of behaviors, verified releases.
 The library is primordium's `compress` package, moved here so it can ship
 binaries. zstd decompression is built in; the other formats register
 themselves on import, and each format package is a codec of its own, a
-`NewReader` and a `NewWriter`, for a consumer that names its format, as one
-building an archive does:
+`NewReader` and a `NewWriter` (bzip2 a `NewReader` only: Go has no encoder),
+for a consumer that names its format, as one building an archive does:
 
 ```go
 import (
