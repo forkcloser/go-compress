@@ -23,18 +23,24 @@ const (
 
 	endLength     = 22
 	end64Length   = 56
+	end64Lead     = 12 // the part of a zip64 end record its own length leaves out
 	locatorLength = 20
 	headerLength  = 46
 
 	// searched is how far from the end of the file an end record is looked
 	// for.
 	searched = 65 * 1024
+
+	// zip64Version is the version of the format a zip64 end record is of.
+	zip64Version = 45
 )
 
 // ending is the end record of an archive: where it is, the zip64 one when
-// there is one, and where and how long it says the central directory is.
+// there is one, where and how long it says the central directory is, and
+// how many headers it counts there.
 type ending struct {
 	at, offset, size int64
+	count            uint64
 }
 
 // readEnding is the end record of a file of that length, and whether there
@@ -61,6 +67,7 @@ func readEnding(file io.ReaderAt, length int64) (ending, bool) {
 	record := tail[index:]
 	end := ending{
 		at:     length - span + int64(index),
+		count:  uint64(binary.LittleEndian.Uint16(record[10:])),
 		size:   int64(binary.LittleEndian.Uint32(record[12:])),
 		offset: int64(binary.LittleEndian.Uint32(record[16:])),
 	}
@@ -119,7 +126,10 @@ func (e ending) wide(file io.ReaderAt, plain []byte) (ending, bool) {
 		return ending{}, false
 	}
 
-	return ending{at: place, size: int64(size), offset: int64(offset)}, true
+	return ending{
+		at: place, size: int64(size), offset: int64(offset),
+		count: binary.LittleEndian.Uint64(record[32:]),
+	}, true
 }
 
 // record64 is the zip64 end record at a place in the file, when one is
@@ -153,62 +163,109 @@ func agrees(plain, record []byte) bool {
 		uint64(binary.LittleEndian.Uint32(plain[16:])) == binary.LittleEndian.Uint64(record[48:])
 }
 
-// misplaced says what Info-ZIP says of an end record that is not where the
-// directory it describes would end, and is the status that earns: an error
-// when bytes are missing before it, a warning when there are more than it
-// accounts for, and an error again when the directory is then at the offset
-// as written, not moved by the difference.
-func (e ending) misplaced(out io.Writer, name string, file io.ReaderAt) int {
+// counts reports whether a number of headers is the count of the end
+// record, in the sixteen bits every end record has: more headers than
+// those hold are counted by their remainder.
+func (e ending) counts(headers uint64) bool {
+	return headers&math.MaxUint16 == e.count&math.MaxUint16
+}
+
+// empty reports whether the end record gives the archive no directory to
+// look for: none at all, no offset and no length, which is all Info-ZIP
+// takes for an empty archive; or one of no length that it counts no header
+// in, wherever it puts it, which Info-ZIP looks for and does not find.
+func (e ending) empty() bool {
+	return e.size == 0 && (e.offset == 0 || e.count == 0)
+}
+
+// located is where a central directory is: its place in the file, and how
+// far that is from the offset the end record gives, which every offset in
+// the archive is then moved by. One that is not found is lost, and one whose
+// place would be before the start of the file is sought before it.
+type located struct {
+	at, shift    int64
+	lost, before bool
+}
+
+// directory is where the central directory of the archive is. Info-ZIP
+// looks for a header's signature at the offset the end record gives, moved
+// by the bytes unaccounted for or missing, then at the offset as written.
+// archive/zip looks at the offset as written first, for a whole header,
+// when bytes are unaccounted for: it is given the archive to read, so that
+// comes first here too.
+func (e ending) directory(file io.ReaderAt) located {
 	extra := e.at - e.offset - e.size
+	moved := e.offset + extra
 
 	switch {
-	case extra == 0:
-		return ExitOK
+	case e.empty():
+		return located{at: e.at, shift: extra}
+	case moved < 0:
+		return located{before: true}
+	case extra > 0 && headed(file, e.offset):
+		return located{at: e.offset}
+	case signed(file, moved):
+		return located{at: moved, shift: extra}
+	case extra != 0 && signed(file, e.offset):
+		return located{at: e.offset}
+	}
+
+	return located{lost: true}
+}
+
+// report is what Info-ZIP adds to a line that says the archive is damaged.
+const report = "  (please check that you have transferred or created the zipfile in the\n" +
+	"  appropriate BINARY mode and that you have compiled UnZip properly)\n"
+
+// misplaced says what Info-ZIP says of an end record that is not where the
+// directory it describes would end, then of the directory where it was
+// looked for, and is the status that earns: an error when bytes are missing
+// before the end record, a warning when there are more than it accounts
+// for, an error again when the directory is at the offset as written and
+// not moved by the difference; and the status of an archive whose format
+// is wrong when the directory is not found, or is sought before the start
+// of the file.
+func (e ending) misplaced(out io.Writer, name string, found located) int {
+	extra := e.at - e.offset - e.size
+	status := ExitOK
+
+	switch {
 	case extra < 0:
 		fmt.Fprintf(out, "error [%s]:  missing %d bytes in zipfile\n  (attempting to process anyway)\n", name, -extra)
 
-		return ExitError
-	case e.offset == 0 && e.size != 0:
+		status = ExitError
+	case extra > 0 && e.offset == 0 && e.size != 0:
 		fmt.Fprintf(out, "error [%s]:  NULL central directory offset\n  (attempting to process anyway)\n", name)
 
-		return ExitError
+		status = ExitError
+	case extra > 0:
+		bytes := "bytes"
+		if extra == 1 {
+			bytes = "byte"
+		}
+
+		fmt.Fprintf(out, "warning [%s]:  %d extra %s at beginning or within zipfile\n"+
+			"  (attempting to process anyway)\n", name, extra, bytes)
+
+		status = ExitWarning
 	}
 
-	bytes := "bytes"
-	if extra == 1 {
-		bytes = "byte"
+	switch {
+	case found.before:
+		fmt.Fprintf(out, "error [%s]:  attempt to seek before beginning of zipfile\n%s", name, report)
+
+		return ExitFormat
+	case found.lost:
+		fmt.Fprintf(out, "error [%s]:  start of central directory not found;\n  zipfile corrupt.\n%s", name, report)
+
+		return ExitFormat
+	case extra != 0 && found.shift == 0:
+		fmt.Fprintf(out, "error [%s]:  reported length of central directory is\n"+
+			"  %d bytes too long (Atari STZip zipfile?  J.H.Holm ZIPSPLIT 1.1\n"+
+			"  zipfile?).  Compensating...\n", name, -extra)
+
+		status = ExitError
 	}
 
-	fmt.Fprintf(out, "warning [%s]:  %d extra %s at beginning or within zipfile\n"+
-		"  (attempting to process anyway)\n", name, extra, bytes)
-
-	if !headed(file, e.offset) {
-		return ExitWarning
-	}
-
-	fmt.Fprintf(out, "error [%s]:  reported length of central directory is\n"+
-		"  %d bytes too long (Atari STZip zipfile?  J.H.Holm ZIPSPLIT 1.1\n"+
-		"  zipfile?).  Compensating...\n", name, -extra)
-
-	return ExitError
-}
-
-// headed reports whether a whole header of the central directory is at a
-// place in the file: its signature, its fixed part, and the name, the extra
-// field and the comment it says follow.
-func headed(file io.ReaderAt, place int64) bool {
-	fixed := make([]byte, headerLength)
-	if _, err := file.ReadAt(fixed, place); err != nil || string(fixed[:4]) != headerSignature {
-		return false
-	}
-
-	rest := int64(binary.LittleEndian.Uint16(fixed[28:])) + int64(binary.LittleEndian.Uint16(fixed[30:])) +
-		int64(binary.LittleEndian.Uint16(fixed[32:]))
-	if rest == 0 {
-		return true
-	}
-
-	_, err := file.ReadAt(make([]byte, 1), place+headerLength+rest-1)
-
-	return err == nil
+	return status
 }

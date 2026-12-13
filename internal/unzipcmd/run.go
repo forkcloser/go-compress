@@ -14,11 +14,13 @@ const (
 	ExitOK          = 0
 	ExitWarning     = 1
 	ExitError       = 2
+	ExitFormat      = 3
 	ExitPassword    = 5
 	ExitArchive     = 9
 	ExitUsage       = 10
 	ExitNoMatch     = 11
 	ExitDisk        = 50
+	ExitEnd         = 51
 	ExitUnsupported = 81
 )
 
@@ -26,7 +28,9 @@ const (
 // an error by its value, over a pattern that matched nothing, over an entry
 // skipped for its method, over a warning.
 func worse(one, other int) int {
-	severity := []int{ExitOK, ExitWarning, ExitUnsupported, ExitNoMatch, ExitError, ExitPassword, ExitDisk}
+	severity := []int{
+		ExitOK, ExitWarning, ExitUnsupported, ExitNoMatch, ExitError, ExitFormat, ExitPassword, ExitDisk, ExitEnd,
+	}
 
 	if slices.Index(severity, other) > slices.Index(severity, one) {
 		return other
@@ -95,19 +99,25 @@ func Run(args []string, stdout, stderr io.Writer, version string) int {
 
 // work is the run on one archive, found and announced under name: what was
 // asked of its members, and the higher of the status that ends with and the
-// one the archive's end record earned.
+// one the archive's end record earned. An archive whose directory is not
+// found has no member to ask anything of.
 func work(opts *options, name string, found *archive, stdout, stderr io.Writer) int {
 	defer func() { _ = found.file.Close() }()
 
-	return max(found.status, members(opts, name, found.File, stdout, stderr))
+	if found.Reader == nil {
+		return found.status
+	}
+
+	return max(found.status, members(opts, name, found.File, found.fault, stdout, stderr))
 }
 
-// members is what was asked of an archive's members.
-func members(opts *options, name string, all []*zip.File, stdout, stderr io.Writer) int {
+// members is what was asked of an archive's members: those of the headers
+// that read, when the directory stopped before its end.
+func members(opts *options, name string, all []*zip.File, stopped fault, stdout, stderr io.Writer) int {
 	// An archive without a member is Info-ZIP's warning and nothing more,
 	// whatever was asked of it; under -t on standard output, with the rest
 	// of what -t says.
-	if len(all) == 0 {
+	if len(all) == 0 && stopped.status == ExitOK {
 		out := stderr
 		if opts.test {
 			out = stdout
@@ -131,14 +141,24 @@ func members(opts *options, name string, all []*zip.File, stdout, stderr io.Writ
 	// it is the test or the pipe that runs.
 	switch {
 	case opts.test:
-		return test(opts, name, files, missed, left, stdout)
+		return test(opts, name, files, stopped, missed, left, stdout)
 	case opts.pipe:
-		return cautions(stderr, missed, worse(pipe(files, stdout, stderr), left))
+		return cautions(stderr, missed, worse(worse(pipe(files, stopped, stdout, stderr), left), stopped.status))
+	case opts.list && stopped.status != ExitOK:
+		// A listing ends where its directory does: no totals, and the
+		// status of what stopped it, whatever the patterns left.
+		list(files, stdout, opts.quieter, false)
+		stopped.say(stderr)
+
+		return stopped.status
 	case opts.list:
 		// A listing says nothing of a pattern.
-		return worse(list(files, stdout, opts.quieter), left)
+		list(files, stdout, opts.quieter, true)
+
+		return left
 	default:
-		return cautions(stderr, missed, worse(extract(opts, files, stdout, stderr), left))
+		return cautions(stderr, missed,
+			worse(worse(extract(opts, files, stopped, stdout, stderr), left), stopped.status))
 	}
 }
 
@@ -230,7 +250,7 @@ func excluded(patterns []string, name string) int {
 }
 
 // extract writes the selected entries under the directory, creating it.
-func extract(opts *options, files []*zip.File, stdout, stderr io.Writer) int {
+func extract(opts *options, files []*zip.File, stopped fault, stdout, stderr io.Writer) int {
 	dir := opts.exdir
 	if dir == "" {
 		dir = "."
@@ -254,7 +274,7 @@ func extract(opts *options, files []*zip.File, stdout, stderr io.Writer) int {
 
 	run := &extractor{opts: opts, root: root, stdout: stdout, stderr: stderr}
 
-	for _, file := range files {
+	for file := range stopped.through(files, stderr) {
 		run.entry(file)
 	}
 
