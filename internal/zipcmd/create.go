@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"math/rand/v2"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -322,7 +321,7 @@ func walk(dir string, above []fs.FileInfo, visit func(fsPath string, err error))
 	}
 
 	for _, entry := range entries {
-		fsPath := filepath.Join(dir, entry.Name())
+		fsPath := below(dir, entry.Name())
 
 		switch target := linkedDirectory(entry, fsPath); {
 		case entry.IsDir():
@@ -336,6 +335,27 @@ func walk(dir string, above []fs.FileInfo, visit func(fsPath string, err error))
 			walk(fsPath, above, visit)
 		}
 	}
+}
+
+// below is name in dir, as the system finds it from there. Not
+// filepath.Join: it shortens "link/.." away, and the parent of a link's
+// target is not the directory the link is in.
+func below(dir, name string) string {
+	// "." alone is no part of a name, in a message as in the archive.
+	if dir == "." {
+		return name
+	}
+
+	if dir == "" || os.IsPathSeparator(dir[len(dir)-1]) {
+		return dir + name
+	}
+
+	// A drive alone names its current directory: "C:name", not "C:\name".
+	if strings.HasSuffix(dir, ":") && filepath.VolumeName(dir) == dir {
+		return dir + name
+	}
+
+	return dir + string(filepath.Separator) + name
 }
 
 // linkedDirectory is the directory that entry, a symbolic link at fsPath,
@@ -355,7 +375,7 @@ func linkedDirectory(entry fs.DirEntry, fsPath string) fs.FileInfo {
 
 // add appends one input under its archive name, or skips it: the archive
 // itself, what is neither a directory nor a regular file, a directory
-// under -D or -j, a name that would escape the archive's root.
+// under -D or -j, a path that leaves no name.
 func (c *creator) add(entries []entry, fsPath string, info fs.FileInfo) []entry {
 	// By identity, not by name: -r over the directory the archive is in
 	// meets it under another spelling, and would nest it once more each run.
@@ -388,24 +408,31 @@ func (c *creator) add(entries []entry, fsPath string, info fs.FileInfo) []entry 
 	return append(entries, entry{path: fsPath, name: name, info: info})
 }
 
-// storedName is the archive name for a path: forward slashes, no leading
-// "./" or "/", a trailing "/" on a directory; the base name alone under -j.
-// A name with a ".." component, or nothing left, is not stored.
+// storedName is the archive name for a path: its elements under forward
+// slashes, without those the system reads past, the empty one and ".", so
+// with no leading "/" or "./"; a trailing "/" on a directory; the last
+// element alone under -j. A ".." stays where it is given, as Info-ZIP
+// keeps it: what it leads to is the system's to say, and "link/.." is not
+// the directory the link is in. A path that leaves no element is not
+// stored.
 func (c *creator) storedName(fsPath string, isDir bool) (string, bool) {
-	name := path.Clean(filepath.ToSlash(fsPath))
-	name = strings.TrimLeft(name, "/")
+	var elements []string
 
-	if c.opts.junkPaths {
-		name = path.Base(name)
+	for element := range strings.SplitSeq(filepath.ToSlash(fsPath), "/") {
+		if element != "" && element != "." {
+			elements = append(elements, element)
+		}
 	}
 
-	if name == "." || name == ".." || strings.HasPrefix(name, "../") {
-		if name != "." {
-			c.warnf("name not matched: %s", fsPath)
-		}
-
+	if len(elements) == 0 {
 		return "", false
 	}
+
+	if c.opts.junkPaths {
+		elements = elements[len(elements)-1:]
+	}
+
+	name := strings.Join(elements, "/")
 
 	if isDir {
 		name += "/"
