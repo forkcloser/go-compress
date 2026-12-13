@@ -18,6 +18,8 @@ import (
 	"github.com/klauspost/compress/flate"
 
 	"github.com/forkcloser/go-xos"
+
+	"github.com/forkcloser/go-compress/internal/ziptime"
 )
 
 const (
@@ -466,7 +468,7 @@ func (c *creator) write(out io.Writer, existing *zip.ReadCloser, entries []entry
 			c.warnf("will just copy entry over: %s", file.Name)
 		}
 
-		c.noteTime(file.Modified)
+		c.noteTime(ziptime.Of(&file.FileHeader))
 
 		if err := writer.Copy(file); err != nil {
 			return c.errorf(ExitCreate, "Output file write failure (%v)", err)
@@ -603,7 +605,7 @@ func (c *creator) flush() {
 // touch is -o with nothing to add: the archive takes its latest entry's time.
 func (c *creator) touch(target string, existing *zip.ReadCloser) int {
 	for _, file := range existing.File {
-		c.noteTime(file.Modified)
+		c.noteTime(ziptime.Of(&file.FileHeader))
 	}
 
 	if c.latest.IsZero() {

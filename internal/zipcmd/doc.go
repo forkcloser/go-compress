@@ -20,6 +20,10 @@
 // deflated all the same, where Info-ZIP would store it. Anything else is a
 // usage error.
 //
+// -o dates the archive at the latest of its entries, each read as Info-ZIP
+// reads it: at the universal time it carries, or, with the DOS fields alone,
+// at that wall clock in the local zone.
+//
 // Exit status is Info-ZIP's: 0, 3 for an archive that is not a zip file, 12
 // when there is nothing to do, 15 when the archive cannot be written, 16 for
 // a usage error, 18 when an input could not be read. Diagnostics go to
