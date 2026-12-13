@@ -49,9 +49,10 @@ func list(files []*zip.File, stdout io.Writer, quieter bool) int {
 // entry skipped for its method is no error: it is counted apart from the
 // entries tested, and the status says so once nothing worse did. A pattern
 // that matched nothing is an error here, in the summary's words; left is
-// the status when the patterns and excludes left nothing to test. Asked to
-// be quieter, a test says what is wrong and no summary: the status is the
-// same.
+// the status when the patterns and excludes left nothing to test. A run
+// given a pattern or an exclude counts the files it tested in its summary,
+// whatever they matched, as Info-ZIP does. Asked to be quieter, a test
+// says what is wrong and no summary: the status is the same.
 func test(opts *options, name string, files []*zip.File, unmatched []string, left int, stdout io.Writer) int {
 	status := ExitOK
 	tested, unsupported := 0, 0
@@ -97,7 +98,7 @@ func test(opts *options, name string, files []*zip.File, unmatched []string, lef
 		status = left
 	case status != ExitOK:
 		fmt.Fprintf(summary, "At least one error was detected in %s.\n", name)
-	case unsupported == 0:
+	case unsupported == 0 && len(opts.members) == 0 && len(opts.excludes) == 0:
 		fmt.Fprintf(summary, "No errors detected in compressed data of %s.\n", name)
 	case tested == 0:
 		fmt.Fprintf(summary, "Caution:  zero files tested in %s.\n", name)
