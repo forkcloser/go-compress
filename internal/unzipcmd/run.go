@@ -74,12 +74,26 @@ func Run(args []string, stdout, stderr io.Writer, version string) int {
 
 	defer func() { _ = reader.Close() }()
 
+	// An archive without a member is Info-ZIP's warning and nothing more,
+	// whatever was asked of it; under -t on standard output, with the rest
+	// of what -t says.
+	if len(reader.File) == 0 {
+		out := stderr
+		if opts.test {
+			out = stdout
+		}
+
+		fmt.Fprintf(out, "warning [%s]:  zipfile is empty\n", name)
+
+		return ExitWarning
+	}
+
 	files, unmatched := selectFiles(opts, reader.File)
 
 	// Members, and none of them left to work on: Info-ZIP's status 11, with
 	// no caution when each pattern did match a member that an exclude took.
 	left := ExitOK
-	if len(files) == 0 && len(reader.File) > 0 {
+	if len(files) == 0 {
 		left = ExitNoMatch
 	}
 
