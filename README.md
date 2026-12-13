@@ -51,8 +51,9 @@ guessing.
   `-J`, `-j` (reading only), `--zstd`, `--lz4`, `-a`, `-I`
   (`--use-compress-program`); `--strip-components`, `--no-same-owner`,
   `--no-same-permissions`, `--format`, `--posix`, `--owner`, `--group`,
-  `--numeric-owner`, `--mtime`, `--sort`, `--no-recursion`, `--exclude`,
-  `--delay-directory-restore`, `--force-local`. The old-style first argument
+  `--numeric-owner`, `--mtime`, `--sort`, `--no-recursion`, `--recursion`,
+  `--exclude`, `--delay-directory-restore`, `--no-delay-directory-restore`,
+  `--force-local`, and `--gunzip` and `--ungzip` for `-z`. The old-style first argument
   (`xf`, `cvzf`) and clustered short options work as in GNU tar, and a long
   option may be given as any unambiguous prefix of its name (`--strip 1`); a read
   without a compression flag picks the decoder by magic, and a known
