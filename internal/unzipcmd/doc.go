@@ -20,4 +20,8 @@
 // entry's method is not supported. Diagnostics go to standard error; what -t
 // finds in the archive, its cautions included, goes to standard output with
 // the rest of its lines, as Info-ZIP's does.
+//
+// Times are Info-ZIP's too: an entry that carries a universal time is
+// listed, and dated when extracted, at that instant in the local zone; one
+// with the DOS fields alone has only a wall clock, read as local time.
 package unzipcmd

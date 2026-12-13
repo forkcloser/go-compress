@@ -262,22 +262,24 @@ func TestOverwrite(t *testing.T) {
 	}
 }
 
-// TestList: -l is Info-ZIP's short listing, the stored wall clock.
+// TestList: -l is Info-ZIP's short listing, the fixture's time in the zone
+// of the test.
 func TestList(t *testing.T) {
 	t.Parallel()
 
 	archive, _ := fixture(t)
 
 	stdout := mustRun(t, "-l", archive)
+	when := stamp().Local().Format("01-02-2006 15:04") //nolint:gosmopolitan // the listing is in the local zone
 
 	want := "Archive:  " + archive + `
   Length      Date    Time    Name
 ---------  ---------- -----   ----
-        0  05-06-2024 07:08   d/
-      400  05-06-2024 07:08   d/a.txt
-        0  05-06-2024 07:08   d/sub/
-        2  05-06-2024 07:08   d/sub/b.txt
-        5  05-06-2024 07:08   d/link
+        0  ` + when + `   d/
+      400  ` + when + `   d/a.txt
+        0  ` + when + `   d/sub/
+        2  ` + when + `   d/sub/b.txt
+        5  ` + when + `   d/link
 ---------                     -------
       407                     5 files
 `

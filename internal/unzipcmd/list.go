@@ -6,14 +6,16 @@ import (
 	"io"
 )
 
-// list is -l: Info-ZIP's short listing, the DOS wall clock as stored.
+// list is -l: Info-ZIP's short listing, each entry's time in the zone of
+// whoever lists it; one with the DOS fields alone has no other zone, and
+// reads as stored.
 func list(files []*zip.File, stdout io.Writer) int {
 	fmt.Fprint(stdout, "  Length      Date    Time    Name\n---------  ---------- -----   ----\n")
 
 	var total uint64
 
 	for _, file := range files {
-		when := file.Modified
+		when := modTime(file).Local() //nolint:gosmopolitan // a listing is read in the zone of whoever asks for it
 		total += file.UncompressedSize64
 
 		fmt.Fprintf(stdout, "%9d  %02d-%02d-%04d %02d:%02d   %s\n", file.UncompressedSize64,
