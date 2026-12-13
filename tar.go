@@ -19,11 +19,13 @@ package compress
 
 import (
 	"archive/tar"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path"
+	"time"
 
 	"github.com/forkcloser/go-compress/internal/codec"
 	"github.com/forkcloser/go-compress/internal/constants"
@@ -36,7 +38,8 @@ import (
 // read through fs.ReadLinkFS, which os.DirFS and an os.Root's FS are: in a
 // tree that is not one, it fails the archive. So does a file of any other
 // kind, as AddFS refuses it; a caller with such files in the tree passes a
-// filtered fs.FS. A failure to read the tree is
+// filtered fs.FS. A time is carried as the second it is in, where AddFS
+// rounds it to the nearest one. A failure to read the tree is
 // ErrSource; a Read after Close is ErrClosed. The caller must close the
 // returned ReadCloser.
 func Tar(fsys fs.FS) io.ReadCloser {
@@ -56,7 +59,13 @@ func writeTar(w io.Writer, fsys fs.FS) error {
 	destination := &trackedWriter{writer: w}
 	tarWriter := tar.NewWriter(destination)
 
-	err := tarWriter.AddFS(fsys)
+	err := fs.WalkDir(fsys, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || name == "." {
+			return err
+		}
+
+		return addEntry(tarWriter, fsys, name, entry)
+	})
 	if err == nil {
 		// The last entry's shortfall, a file shorter than its directory
 		// entry announced, surfaces here: the tree's fault, as a read
@@ -74,8 +83,64 @@ func writeTar(w io.Writer, fsys fs.FS) error {
 	}
 }
 
+var errIrregular = errors.New("cannot add non-regular file")
+
+// addEntry writes one entry of the tree as Writer.AddFS does, but for its
+// time: the writer rounds one to the nearest second, which dates half the
+// files after they were written.
+//
+//nolint:wrapcheck // writeTar names every failure
+func addEntry(tarWriter *tar.Writer, fsys fs.FS, name string, entry fs.DirEntry) error {
+	info, err := entry.Info()
+	if err != nil {
+		return err
+	}
+
+	target := ""
+
+	switch kind := entry.Type(); {
+	case kind == fs.ModeSymlink:
+		if target, err = fs.ReadLink(fsys, name); err != nil {
+			return err
+		}
+	case !kind.IsRegular() && kind != fs.ModeDir:
+		return fmt.Errorf("%s: %w", name, errIrregular)
+	}
+
+	header, err := tar.FileInfoHeader(info, target)
+	if err != nil {
+		return err
+	}
+
+	header.Name = name
+	if entry.IsDir() {
+		header.Name += "/"
+	}
+
+	header.ModTime = header.ModTime.Truncate(time.Second)
+
+	if err = tarWriter.WriteHeader(header); err != nil {
+		return err
+	}
+
+	if !entry.Type().IsRegular() {
+		return nil
+	}
+
+	file, err := fsys.Open(name)
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = file.Close() }()
+
+	_, err = io.Copy(tarWriter, file)
+
+	return err
+}
+
 // trackedWriter remembers whether the writer under the archive failed, so
-// an error out of AddFS can be told apart from the tree's.
+// an error out of the walk can be told apart from the tree's.
 type trackedWriter struct {
 	writer io.Writer
 	err    error
