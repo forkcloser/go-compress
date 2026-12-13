@@ -146,10 +146,7 @@ func (m mended) ReadAt(buf []byte, place int64) (int, error) {
 // after the count is reached. An error is archive/zip's, of headers it
 // still refuses.
 func (e ending) salvage(file io.ReaderAt, found located) (*zip.Reader, fault, error) {
-	var (
-		count   uint64
-		stopped fault
-	)
+	var count uint64
 
 	end, how := found.at, noHeader
 
@@ -163,11 +160,9 @@ func (e ending) salvage(file io.ReaderAt, found located) (*zip.Reader, fault, er
 		end += length
 	}
 
-	switch {
-	case how == cutHeader:
+	stopped := e.miscounted(count)
+	if how == cutHeader {
 		stopped = fault{status: ExitEnd, number: count + 1}
-	case !e.empty() && !e.counts(count):
-		stopped = fault{status: ExitFormat, number: count + 1}
 	}
 
 	view := mended{file: file, cut: end}
