@@ -328,14 +328,18 @@ func longFlags() map[string]func(*options) error {
 		"same-permissions":     setFlag(func(opts *options) { opts.samePermissions = true }),
 		"preserve-permissions": setFlag(func(opts *options) { opts.samePermissions = true }),
 		"no-same-permissions":  setFlag(func(opts *options) { opts.samePermissions = false }),
-		"same-owner":           setFlag(func(*options) {}),
-		"no-same-owner":        setFlag(func(*options) {}),
-		"touch":                setFlag(func(opts *options) { opts.touch = true }),
-		"numeric-owner":        setFlag(func(opts *options) { opts.numericOwner = true }),
-		"no-recursion":         setFlag(func(opts *options) { opts.noRecursion = true }),
-		"recursion":            setFlag(func(opts *options) { opts.noRecursion = false }),
-		"absolute-names":       setFlag(func(opts *options) { opts.absoluteNames = true }),
-		"posix":                setFlag(func(opts *options) { opts.format = tar.FormatPAX }),
+		// Extraction never changes an owner: --no-same-owner asks for what
+		// is done, --same-owner for what is not.
+		"same-owner": func(*options) error {
+			return usage("option --same-owner is not supported: owners are not restored")
+		},
+		"no-same-owner":  setFlag(func(*options) {}),
+		"touch":          setFlag(func(opts *options) { opts.touch = true }),
+		"numeric-owner":  setFlag(func(opts *options) { opts.numericOwner = true }),
+		"no-recursion":   setFlag(func(opts *options) { opts.noRecursion = true }),
+		"recursion":      setFlag(func(opts *options) { opts.noRecursion = false }),
+		"absolute-names": setFlag(func(opts *options) { opts.absoluteNames = true }),
+		"posix":          setFlag(func(opts *options) { opts.format = tar.FormatPAX }),
 		// Directory modes and times are always applied last, so the delay
 		// is what extraction already does; there are no remote archives,
 		// so a colon in a name is always local.

@@ -18,7 +18,11 @@
 // --list, on the command line or in -T files, select the entries taken: a
 // name as the archive carries it, or a directory with everything under it;
 // one no entry carries is reported and the status is 2. A sparse member is
-// extracted with its holes left as holes.
+// extracted with its holes left as holes. An entry is extracted as the
+// user who runs the command, whoever owns it in the archive and whoever
+// that user is: --no-same-owner is accepted as what is done, and
+// --same-owner, which GNU tar takes and which is its default for the
+// superuser, is a usage error.
 //
 // Exit status is GNU's: 0, 1 when a file or a directory changed while it
 // was archived (it is reported, and the archive is whole), 2 after any
