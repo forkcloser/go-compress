@@ -376,7 +376,7 @@ func (s *stream) Read(buf []byte) (int, error) {
 // the next member takes it.
 func (a *archive) content(member *zip.File) (*stream, error) {
 	if !supported(member.Method) {
-		return nil, fmt.Errorf("%w %d", errMethod, member.Method)
+		return nil, methodError(member.Method)
 	}
 
 	if member.Flags&encryptedFlag != 0 {
