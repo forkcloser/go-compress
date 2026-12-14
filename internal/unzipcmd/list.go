@@ -84,44 +84,19 @@ func test(
 
 	for file := range found.read(found.through(files, stdout, &status), stdout, &status) {
 		err := found.copyContent(io.Discard, file)
-		skip := skipped(stdout, file.Name, err, quiet)
 
-		switch {
+		switch skip := skipped(stdout, file.Name, err, quiet); {
 		case skip == ExitUnsupported:
 			unsupported++
 		case skip != ExitOK:
 			status = worse(status, skip)
-		case errors.Is(err, errUnknown):
-			status = worse(status, ExitWarning)
-
-			if !quiet {
-				fmt.Fprintf(stdout, "%11s: %-22s  ", "testing", file.Name)
-			}
-
-			fmt.Fprintf(stdout, "%s:  %v\n", file.Name, err)
-		case errors.Is(err, errCRC) && quiet:
-			status = worse(status, ExitError)
-
-			fmt.Fprintf(stdout, damagedQuietly, file.Name, err)
-		case errors.Is(err, errInflate) && quiet:
-			status = worse(status, ExitError)
-
-			fmt.Fprintf(stdout, uninflatedQuietly, err, file.Name)
-		case errors.Is(err, errInflate):
-			status = worse(status, ExitError)
-
-			fmt.Fprintf(stdout, "%11s: %-22s  ", "testing", file.Name)
-			fmt.Fprintf(stdout, uninflated, err)
-		case err != nil:
-			status = worse(status, ExitError)
-
-			fmt.Fprintf(stdout, "%11s: %-22s   %v\n", "testing", file.Name, err)
 		default:
-			tested++
-
-			if !quiet {
-				fmt.Fprintf(stdout, "%11s: %-22s   OK\n", "testing", file.Name)
+			result := verdict(stdout, file.Name, err, quiet)
+			if result == ExitOK {
+				tested++
 			}
+
+			status = worse(status, result)
 		}
 	}
 
@@ -163,6 +138,56 @@ func summed(summary io.Writer, opts *options, name string, status, left, tested,
 	return status
 }
 
+// verdict says what a test found of a member's data, which was read to
+// its end or to that error, and is the status that earns.
+func verdict(out io.Writer, name string, err error, quiet bool) int {
+	line := fmt.Sprintf("%11s: %-22s  ", "testing", name)
+	status := ExitOK
+
+	// Data that needed another number of bytes than it has is said first,
+	// and then what its CRC says, on the line that began: nothing, after
+	// an error.
+	if fit, ok := errors.AsType[*misfit](err); ok {
+		if !quiet {
+			fmt.Fprint(out, line)
+		}
+
+		fmt.Fprint(out, fit.said(quiet, name))
+
+		if status, line, err = fit.status(), "", fit.sum; status == ExitError {
+			return status
+		}
+	}
+
+	switch {
+	case errors.Is(err, errUnknown):
+		if !quiet {
+			fmt.Fprint(out, line)
+		}
+
+		fmt.Fprintf(out, "%s:  %v\n", name, err)
+
+		return ExitWarning
+	case errors.Is(err, errCRC) && quiet:
+		fmt.Fprintf(out, damagedQuietly, name, err)
+	case errors.Is(err, errInflate) && quiet:
+		fmt.Fprintf(out, uninflatedQuietly, err, name)
+	case errors.Is(err, errInflate):
+		fmt.Fprint(out, line)
+		fmt.Fprintf(out, uninflated, err)
+	case err != nil:
+		fmt.Fprintf(out, "%s %v\n", line, err)
+	default:
+		if !quiet {
+			fmt.Fprintf(out, "%s OK\n", line)
+		}
+
+		return status
+	}
+
+	return ExitError
+}
+
 func plural(count int) string {
 	if count == 1 {
 		return ""
@@ -178,6 +203,13 @@ func pipe(files []*zip.File, found *archive, stdout, stderr io.Writer) int {
 
 	for file := range found.read(found.through(files, stderr, &status), stderr, &status) {
 		err := found.copyContent(stdout, file)
+
+		if fit, ok := errors.AsType[*misfit](err); ok {
+			fmt.Fprint(stderr, fit.said(true, file.Name))
+
+			status, err = worse(status, fit.status()), fit.sum
+		}
+
 		if err == nil {
 			continue
 		}
