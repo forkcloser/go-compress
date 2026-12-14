@@ -186,12 +186,13 @@ func (e *extractor) entry(file *zip.File) {
 	}
 }
 
-// memberName is where an entry lands: leading slashes and ".." components
-// dropped, each with Info-ZIP's warning, an empty or "." one before a slash
-// with none, the base name alone under -j, and unless -^ without the bytes
-// Info-ZIP leaves out of a name; an empty result is nothing to extract, and
-// an error when the slashes were all of the name. A file's name that ends
-// with nothing once those bytes are out is Info-ZIP's error, after its
+// memberName is where an entry lands: leading slashes and, before a slash,
+// ".." components dropped, each with Info-ZIP's warning, an empty or "." one
+// before a slash with none, a last one that is "." or ".." as "_" or "__",
+// the base name alone under -j, and unless -^ without the bytes Info-ZIP
+// leaves out of a name; an empty result is nothing to extract, and an error
+// when the slashes were all of the name. A file's name that ends with
+// nothing once those bytes are out is Info-ZIP's error, after its
 // directories are made.
 func (e *extractor) memberName(file *zip.File) (string, bool) {
 	raw := file.Name
@@ -218,9 +219,11 @@ func (e *extractor) memberName(file *zip.File) (string, bool) {
 
 	for index, part := range parts {
 		switch {
+		case index == len(parts)-1:
+			kept = append(kept, reserved(part))
 		case part == "..":
 			skipped = true
-		case index < len(parts)-1 && (part == "" || part == "."):
+		case part == "" || part == ".":
 			// A directory that is none: not part of the name created.
 		default:
 			kept = append(kept, part)
@@ -240,7 +243,7 @@ func (e *extractor) memberName(file *zip.File) (string, bool) {
 	}
 
 	name = strings.Trim(strings.Join(kept, "/"), "/")
-	if name == "" || name == "." {
+	if name == "" {
 		return "", false
 	}
 
@@ -263,6 +266,19 @@ func (e *extractor) unrooted(raw string) (string, bool) {
 	}
 
 	return name, true
+}
+
+// reserved is the last part of a name as it is created: "." and "..", which
+// name no file, are Info-ZIP's "_" and "__".
+func reserved(part string) string {
+	switch part {
+	case ".":
+		return "_"
+	case "..":
+		return "__"
+	default:
+		return part
+	}
 }
 
 // partless reports whether a name ends with no part: a directory's, or no

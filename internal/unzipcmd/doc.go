@@ -94,9 +94,12 @@
 // once they are out is not extracted, which is Info-ZIP's error for it and
 // status 2, after its directories are made. A part of a name that is empty
 // or "." before a slash is no directory: the entry is created, and named
-// on its line, without it. Where the backslash separates
-// the elements of a path the rule is that of Info-ZIP's build for Windows:
-// 127 and 255 stay, and -^ is no option.
+// on its line, without it. A file whose name, or the last part of it, is "."
+// or ".." is created as "_" or "__", as Info-ZIP creates it where the slash
+// separates the elements of a path; here it is so on every system, where
+// Info-ZIP's build for Windows has no such rule. Where the backslash
+// separates the elements of a path the rule for the bytes is that of that
+// build: 127 and 255 stay, and -^ is no option.
 //
 // A symbolic link is made once every entry is in place, as Info-ZIP makes
 // it; until then a file holds its target, so nothing is extracted through
