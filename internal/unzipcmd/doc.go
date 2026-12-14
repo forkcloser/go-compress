@@ -43,11 +43,13 @@
 // record counts is worked on as far as its headers read, as Info-ZIP works
 // on it. A directory that is at neither place, the offset moved or as
 // written, is said not to be found: the run on that archive ends there,
-// with status 3, and no other name is tried. A header whose signature is
-// not there, before the count is reached or once it is passed, is said by
-// its number in the directory, before the members ahead of it are worked
-// on, and the status is 3; a listing stops there without its totals. The
-// count is the end record's sixteen bits, or all of a zip64 end record's.
+// with status 3, or 51 when the offset as written is in a block of 8192
+// bytes that begins at or after the end of the file, where Info-ZIP has
+// nothing to read; no other name is tried. A header whose signature is not
+// there, before the count is reached or once it is passed, is said by its
+// number in the directory, before the members ahead of it are worked on,
+// and the status is 3; a listing stops there without its totals. The count
+// is the end record's sixteen bits, or all of a zip64 end record's.
 // Info-ZIP, testing or extracting, numbers it among the members it works
 // on. A header the file ends in is status 51 and no word, where Info-ZIP,
 // unless it lists, names the member before as the one with a bad name.
