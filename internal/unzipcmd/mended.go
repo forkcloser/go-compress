@@ -10,6 +10,7 @@ import (
 	"io"
 	"iter"
 	"math"
+	"slices"
 )
 
 // How the header at a place in a central directory reads.
@@ -20,8 +21,8 @@ const (
 )
 
 // block is how many members Info-ZIP reads the headers of before it works
-// on them: what is wrong with a header is said before the members of its
-// block.
+// on them, counting those it can work on: what it says of a header is said
+// before the members of its block.
 const block = 16384
 
 // header is how the header at a place in the file reads, and how long it
@@ -102,15 +103,14 @@ func (f fault) say(out io.Writer) {
 	}
 }
 
-// through is the members to work on, in order, the fault said on the way
-// where Info-ZIP says it: before the members of the block of headers it
-// stopped in.
+// through is the members in the order Info-ZIP comes to them, the fault
+// said on the way where Info-ZIP says it.
 func (f fault) through(files []*zip.File, out io.Writer) iter.Seq[*zip.File] {
 	return func(yield func(*zip.File) bool) {
-		stopped := len(files) / block * block
+		ordered, before := inBlocks(files)
 
-		for i, file := range files {
-			if i == stopped {
+		for i, file := range ordered {
+			if i == before {
 				f.say(out)
 			}
 
@@ -119,9 +119,49 @@ func (f fault) through(files []*zip.File, out io.Writer) iter.Seq[*zip.File] {
 			}
 		}
 
-		if stopped == len(files) {
+		if before == len(ordered) {
 			f.say(out)
 		}
+	}
+}
+
+// inBlocks is the members in the order Info-ZIP comes to them, and how many
+// of them come before it says what stops the directory. It reads the
+// headers of a block first, and sets aside there a member it skips for its
+// method; then it works on the others. So the members skipped come before
+// the others of their block, and what stops the directory after them, in
+// the block it stops in: one of no member when the block before it is
+// full.
+func inBlocks(files []*zip.File) (ordered []*zip.File, before int) {
+	ordered = make([]*zip.File, 0, len(files))
+
+	for {
+		read, kept := 0, 0
+		for ; read < len(files) && kept < block; read++ {
+			if supported(files[read].Method) {
+				kept++
+			}
+		}
+
+		before = len(ordered) + read - kept
+		ordered = append(ordered, files[:read]...)
+
+		slices.SortStableFunc(ordered[len(ordered)-read:], func(one, other *zip.File) int {
+			switch worked, too := supported(one.Method), supported(other.Method); {
+			case worked == too:
+				return 0
+			case too:
+				return -1
+			default:
+				return 1
+			}
+		})
+
+		if kept < block {
+			return ordered, before
+		}
+
+		files = files[read:]
 	}
 }
 

@@ -88,6 +88,16 @@
 // method one there is no decompressor for, is skipped before anything in
 // its place is touched.
 //
+// A member skipped for its method is set aside where Info-ZIP sets it
+// aside, as it reads the headers of the central directory and before it
+// works on a member: its line comes before those of the other members,
+// wherever it stands among them. It is skipped by its header alone,
+// whatever it is: a directory is not made, nothing is said of its name,
+// and one that is encrypted too is skipped for its method. Info-ZIP reads
+// headers until it has 16384 members to work on, works on those, and goes
+// on: in a larger archive the lines come before the members of each such
+// block.
+//
 // A member's name ends at its first NUL byte, as it does to Info-ZIP, in
 // what is listed, tested, matched and created alike. An entry is a
 // directory when its name ends with a slash, and a file otherwise, whatever
