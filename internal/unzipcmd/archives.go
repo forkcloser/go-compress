@@ -45,7 +45,9 @@ type archive struct {
 	found  located
 	fault  fault
 	status int
+	length int64
 	places map[*zip.File]int64
+	worked int
 
 	inflater inflater
 	window   []byte
@@ -299,7 +301,7 @@ func open(name string) (*archive, error) {
 		return nil, err //nolint:wrapcheck // said with the name by the caller, the system's reason alone
 	}
 
-	found := &archive{file: file}
+	found := &archive{file: file, length: info.Size()}
 
 	reader, err := newReader(file, info.Size())
 	if err != nil && !refused(err) {

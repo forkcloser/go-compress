@@ -6,6 +6,7 @@ package unzipcmd
 import (
 	"archive/zip"
 	"bufio"
+	"cmp"
 	"compress/flate"
 	"encoding/binary"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"hash"
 	"hash/crc32"
 	"io"
+	"iter"
 	"math"
 	"strings"
 )
@@ -44,6 +46,28 @@ const keyLength = 12
 // shortField is Info-ZIP's line for a local header whose zip64 field ends
 // before a length the header leaves to it.
 const shortField = "warning:  extra field (type: 0x0001) corrupt.  Continuing...\n"
+
+// What Info-ZIP says of a member whose local header does not read: where it
+// is not found, after the member's number among those worked on; and of a
+// name or an extra field the file ends in, with a name.
+const (
+	misplaced = "bad zipfile offset (%s):  %d"
+	headless  = "bad local header"
+	overlong  = "%s:  bad %s length (local)"
+)
+
+// unread is a local header that does not read: Info-ZIP's line for it,
+// which follows the member's number when it is numbered, and the status it
+// earns.
+type unread struct {
+	line     string
+	numbered bool
+	status   int
+}
+
+func (u *unread) Error() string {
+	return u.line
+}
 
 // errUnknown is Info-ZIP's words for a member whose local header names a
 // method there is no decompressor for, where the central directory names
@@ -97,22 +121,12 @@ func (a *archive) local(member *zip.File) (localHeader, error) {
 		return localHeader{}, zip.ErrFormat
 	}
 
-	fixed := make([]byte, localLength)
-	if _, err := a.file.ReadAt(fixed, place); err != nil {
-		return localHeader{}, err //nolint:wrapcheck // worded by the caller
-	}
-
-	if string(fixed[:4]) != localSignature {
-		return localHeader{}, zip.ErrFormat
+	fixed, rest, err := a.header(member, place)
+	if err != nil {
+		return localHeader{}, err
 	}
 
 	name := int(binary.LittleEndian.Uint16(fixed[26:]))
-	rest := make([]byte, name+int(binary.LittleEndian.Uint16(fixed[28:])))
-
-	if _, err := a.file.ReadAt(rest, place+localLength); err != nil {
-		return localHeader{}, err //nolint:wrapcheck // worded by the caller
-	}
-
 	read := localHeader{
 		name:   string(rest[:name]),
 		method: binary.LittleEndian.Uint16(fixed[8:]),
@@ -147,18 +161,118 @@ func (a *archive) local(member *zip.File) (localHeader, error) {
 	return read, nil
 }
 
-// checked says what Info-ZIP says of a member's local header before it
-// reads the member's data, of its zip64 field, of its name and then of its
-// lengths, and is the status that earns: a warning for any of the three.
-// Nothing is said of a local header that does not read, or of a member
-// skipped for its method, whose local header Info-ZIP does not read.
-func (a *archive) checked(member *zip.File, out io.Writer) int {
-	read, err := a.local(member)
-	if err != nil || !supported(member.Method) {
-		return ExitOK
+// header reads a member's local header at its place: the thirty bytes
+// every one has, then its name and its extra field. One that is not there,
+// or not whole, is unread, in the words Info-ZIP has for where its own
+// reading stops: a place in a block of the file that is past its end, a
+// place past its end, no signature, and a file that ends in the header, in
+// the name or in the extra field.
+//
+// Where the file ends in what it reads, Info-ZIP goes on with the bytes it
+// read last time: it finds a signature in the three bytes of one, reads
+// what is missing of a header from the one before, and names the member
+// before. None of that is followed.
+func (a *archive) header(member *zip.File, place int64) (fixed, rest []byte, err error) {
+	switch block := place &^ (sought - 1); {
+	case place < 0:
+		return nil, nil, zip.ErrFormat
+	case block >= a.length:
+		return nil, nil, &unread{fmt.Sprintf(misplaced, "lseek", block), true, ExitFormat}
+	case place >= a.length:
+		return nil, nil, &unread{fmt.Sprintf(misplaced, "EOF", place), true, ExitFormat}
 	}
 
-	status := ExitOK
+	fixed = make([]byte, localLength)
+
+	there, err := a.file.ReadAt(fixed, place)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, nil, err //nolint:wrapcheck // worded by the caller
+	}
+
+	// Fewer than four bytes of one are none: what was not read is zeros.
+	if string(fixed[:len(localSignature)]) != localSignature {
+		return nil, nil, &unread{fmt.Sprintf(misplaced, "local header sig", place), true, ExitError}
+	}
+
+	if there < localLength {
+		return nil, nil, &unread{headless, true, ExitEnd}
+	}
+
+	name := int(binary.LittleEndian.Uint16(fixed[26:]))
+	rest = make([]byte, name+int(binary.LittleEndian.Uint16(fixed[28:])))
+
+	there, err = a.file.ReadAt(rest, place+localLength)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, nil, err //nolint:wrapcheck // worded by the caller
+	}
+
+	switch {
+	case there < name:
+		return nil, nil, &unread{fmt.Sprintf(overlong, member.Name, "filename"), false, ExitEnd}
+	case there == len(rest):
+		return fixed, rest, nil
+	}
+
+	// The field is said of the name the local header has, and a field that
+	// is there in part is another status than one of which nothing is.
+	status := ExitError
+	if there == name {
+		status = ExitEnd
+	}
+
+	local, _, _ := strings.Cut(string(rest[:name]), "\x00")
+
+	return nil, nil, &unread{fmt.Sprintf(overlong, cmp.Or(local, member.Name), "extra field"), false, status}
+}
+
+// read is those of the members whose local header reads, each after what
+// Info-ZIP says of its header, and of the others, on that stream; the
+// status is raised to what that earns.
+func (a *archive) read(members iter.Seq[*zip.File], out io.Writer, status *int) iter.Seq[*zip.File] {
+	return func(yield func(*zip.File) bool) {
+		for member := range members {
+			earned, readable := a.checked(member, out)
+			*status = worse(*status, earned)
+
+			if readable && !yield(member) {
+				return
+			}
+		}
+	}
+}
+
+// checked says what Info-ZIP says of a member's local header before it
+// reads the member's data, and is the status that earns, and whether there
+// is data to read. A local header that does not read is an error in the
+// line Info-ZIP has for it, and the end of the member: its data is not
+// looked for, whatever the member is. Of one that reads, the lines are for
+// its zip64 field, its name and then its lengths, a warning for any of the
+// three. Nothing is said of a member skipped for its method, whose local
+// header Info-ZIP does not read, and which it does not count: the number in
+// a line is the member's among the others.
+func (a *archive) checked(member *zip.File, out io.Writer) (status int, readable bool) {
+	if !supported(member.Method) {
+		return ExitOK, true
+	}
+
+	a.worked++
+
+	read, err := a.local(member)
+
+	var gone *unread
+
+	switch {
+	case errors.As(err, &gone):
+		if gone.numbered {
+			fmt.Fprintf(out, "file #%d:  ", a.worked)
+		}
+
+		fmt.Fprintln(out, gone.line)
+
+		return gone.status, false
+	case err != nil:
+		return ExitOK, true
+	}
 
 	if read.short {
 		fmt.Fprint(out, shortField)
@@ -166,7 +280,7 @@ func (a *archive) checked(member *zip.File, out io.Writer) int {
 		status = ExitWarning
 	}
 
-	return worse(status, worse(named(member, read, out), sized(member, read, out)))
+	return worse(status, worse(named(member, read, out), sized(member, read, out))), true
 }
 
 // named says Info-ZIP's two lines when a member's local header gives it
@@ -340,7 +454,7 @@ func (a *archive) locals() map[*zip.File]int64 {
 // central directory gives it: in thirty-two bits, or when those are all
 // ones in the header's zip64 field, after the two sizes that are there for
 // the same reason. A header that leaves it to a field it does not have
-// gives none.
+// gives the thirty-two ones, as it does to Info-ZIP.
 func offset64(fixed, extra []byte) (int64, bool) {
 	offset := binary.LittleEndian.Uint32(fixed[42:])
 	if offset != math.MaxUint32 {
@@ -357,7 +471,7 @@ func offset64(fixed, extra []byte) (int64, bool) {
 	}
 
 	if len(field) < 8 {
-		return 0, false
+		return math.MaxUint32, true
 	}
 
 	wide := binary.LittleEndian.Uint64(field)
