@@ -38,6 +38,8 @@
 // in an archive that follows other bytes, and read from there after
 // Info-ZIP's line for it; a locator that leads to no record at either
 // place, or past itself, makes the file no archive, in Info-ZIP's words.
+// A zip64 end record that differs from the end record, in a field that one
+// gives whole, is not the archive's: the end record is read as written.
 // An end record of another disk than the first, by its own number, is
 // Info-ZIP's warning that the file claims to be the last disk of several,
 // said before the rest, and status 1; all ones there are the first disk
