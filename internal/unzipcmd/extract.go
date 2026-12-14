@@ -714,42 +714,78 @@ func (e *extractor) symlink(name string, file *zip.File) {
 		return
 	}
 
-	target, err := io.ReadAll(io.LimitReader(data, linkTargetCap))
-	if err != nil {
-		e.errorf("%s:  %v", e.display(name), err)
-
+	if !e.parents(name, file) || e.exists(name) {
 		return
 	}
 
-	if !e.parents(name, file) || e.exists(name) {
+	target, damage := io.ReadAll(io.LimitReader(data, linkTargetCap))
+
+	switch {
+	case damage == nil, errors.Is(damage, errCRC):
+	case errors.Is(damage, errInflate):
+		e.unlinked(name, damage)
+
+		return
+	default:
+		e.errorf("%s:  %v", e.display(name), damage)
+
 		return
 	}
 
 	// The file that stands for the link is what is not created, and
 	// Info-ZIP says so as of any file.
-	if err := e.hold(name, target); err != nil {
+	if err := e.hold(name, target, linkHolderPermissions); err != nil {
 		e.refused("create", name, err)
 
 		return
 	}
 
+	// A target whose CRC is wrong is a target all the same: Info-ZIP makes
+	// the link, and says of the CRC what it says of a file's.
 	e.links = append(e.links, linkEntry{name: name, target: string(target)})
 
-	if !e.opts.quiet {
-		// A stored link is announced as one; any other by its method.
-		announced := "linking"
-		if data.method != zip.Store {
-			announced = verb(data.method)
-		}
+	if damage != nil {
+		e.status = worse(e.status, ExitError)
+	}
 
+	// A stored link is announced as one; any other by its method.
+	announced := "linking"
+	if data.method != zip.Store {
+		announced = verb(data.method)
+	}
+
+	switch {
+	case e.opts.quiet && damage != nil:
+		fmt.Fprintf(e.stderr, damagedQuietly, e.display(name), damage)
+	case e.opts.quiet:
+	case damage != nil:
+		fmt.Fprintf(e.stdout, "%11s: %-22s  -> %s ", announced, e.display(name), target)
+		fmt.Fprintf(e.stderr, " %v\n", damage)
+	default:
 		fmt.Fprintf(e.stdout, "%11s: %-22s  -> %s \n", announced, e.display(name), target)
 	}
 }
 
+// unlinked is a link whose target stops inflating: no link, as with
+// Info-ZIP, which says so after its lines for such data, and leaves the
+// file it was writing the target to, as it was created. That file holds
+// the windows filled before the data stopped, like any other: none, of a
+// target, which is read to the length of one at most.
+func (e *extractor) unlinked(name string, damage error) {
+	if err := e.hold(name, nil, anyFile); err != nil {
+		e.refused("create", name, err)
+
+		return
+	}
+
+	e.damaged(name, zip.Deflate, damage)
+	fmt.Fprintf(e.stderr, "warning:  symbolic link (%s) failed\n", e.display(name))
+}
+
 // hold writes the file that stands for a link until the run's end, its
 // target in it, the owner's alone.
-func (e *extractor) hold(name string, target []byte) error {
-	holder, err := e.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, linkHolderPermissions)
+func (e *extractor) hold(name string, target []byte, perm os.FileMode) error {
+	holder, err := e.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return err //nolint:wrapcheck // worded by the caller
 	}
