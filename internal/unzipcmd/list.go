@@ -53,8 +53,9 @@ func list(files []*zip.File, stdout io.Writer, quieter, whole bool) {
 // that matched nothing is an error here, in the summary's words; left is
 // the status when the patterns and excludes left nothing to test. A run
 // given a pattern or an exclude counts the files it tested in its summary,
-// whatever they matched, as Info-ZIP does. Asked to be quieter, a test
-// says what is wrong and no summary: the status is the same.
+// whatever they matched, as Info-ZIP does. A directory that no end record
+// follows is a warning, which the summary calls a warning-error. Asked to be
+// quieter, a test says what is wrong and no summary: the status is the same.
 func test(
 	opts *options, name string, files []*zip.File, stopped fault, missed unmatched, left int, stdout io.Writer,
 ) int {
@@ -93,13 +94,17 @@ func test(
 		}
 	}
 
-	status = worse(cautions(stdout, missed, status), stopped.status)
+	status = stopped.noted(stdout, report, worse(cautions(stdout, missed, status), stopped.status))
 
 	switch {
 	case status == ExitOK && left != ExitOK:
 		fmt.Fprintf(summary, "Caution:  zero files tested in %s.\n", name)
 
 		status = left
+	case status == ExitWarning:
+		fmt.Fprintf(summary, "At least one warning-error was detected in %s.\n", name)
+
+		status = worse(status, left)
 	case status != ExitOK:
 		fmt.Fprintf(summary, "At least one error was detected in %s.\n", name)
 	case unsupported == 0 && len(opts.members) == 0 && len(opts.excludes) == 0:

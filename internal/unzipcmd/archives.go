@@ -279,7 +279,7 @@ func try(name string, stdout, stderr io.Writer, quiet bool) (*archive, int) {
 // directory, the members are those of the headers that read, and none when
 // the directory is not where it is looked for. A directory archive/zip
 // reads can still hold another number of headers than its zip64 end record
-// counts.
+// counts, or end where no end record begins.
 func open(name string) (*archive, error) {
 	file, err := xos.Open(name)
 	if err != nil {
@@ -318,8 +318,14 @@ func open(name string) (*archive, error) {
 	switch {
 	case found.found.lost || found.found.before:
 	case err == nil:
-		// archive/zip takes every count in sixteen bits.
-		found.Reader, found.fault = reader, found.end.miscounted(uint64(len(reader.File)))
+		// archive/zip takes every count in sixteen bits, and looks at nothing
+		// after the last header.
+		after := found.found.at
+		for _, member := range reader.File {
+			after += headerLength + int64(len(member.Name)) + int64(len(member.Extra)) + int64(len(member.Comment))
+		}
+
+		found.Reader, found.fault = reader, found.end.ended(file, uint64(len(reader.File)), after)
 	default:
 		if found.Reader, found.fault, err = found.end.salvage(file, found.found); err != nil {
 			_ = file.Close()
