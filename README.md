@@ -95,7 +95,8 @@ guessing.
   the next character itself. Extraction goes through `os.Root` like tar's.
   Exit statuses are Info-ZIP's: 1 after a warning, 9 for a missing archive,
   10 for a usage error, 11 when no member matched; an encrypted member is
-  skipped (5), as is one of a compression method it cannot read (81).
+  skipped (5), as is one of a compression method or a version of the format
+  it cannot read (81).
 
 xz's compression ratio is forkcloser/go-xz's, below the C tool's at the same
 preset; decoding is at parity.
