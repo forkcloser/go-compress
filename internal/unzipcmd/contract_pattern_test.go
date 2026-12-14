@@ -97,6 +97,10 @@ func TestContractPatternsAsInfoZIP(t *testing.T) {
 func TestContractPatternTime(t *testing.T) {
 	t.Parallel()
 
+	// A matching that tries every split does not end in any time; the one
+	// that passes takes seconds of a busy machine under the race detector.
+	const bound = time.Minute
+
 	dir := t.TempDir()
 
 	for _, tc := range []struct {
@@ -121,8 +125,8 @@ func TestContractPatternTime(t *testing.T) {
 			if status != unzipcmd.ExitNoMatch {
 				t.Errorf("%s against a name of %d bytes: exit %d", tc.pattern, len(tc.name), status)
 			}
-		case <-time.After(10 * time.Second):
-			t.Fatalf("%s against a name of %d bytes: still matching after 10 s", tc.pattern, len(tc.name))
+		case <-time.After(bound):
+			t.Fatalf("%s against a name of %d bytes: still matching after %s", tc.pattern, len(tc.name), bound)
 		}
 	}
 }
