@@ -7,7 +7,6 @@ import (
 	"archive/zip"
 	"bufio"
 	"cmp"
-	"compress/flate"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -19,8 +18,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/forkcloser/go-compress/internal/deflate64"
 	"github.com/forkcloser/go-compress/internal/implode"
+	"github.com/forkcloser/go-compress/internal/inflate"
 	"github.com/forkcloser/go-compress/internal/shrink"
 )
 
@@ -555,12 +554,6 @@ func (a *archive) aside(member *zip.File) error {
 	return nil
 }
 
-// inflater is a flate reader, which takes the next stream to inflate.
-type inflater interface {
-	io.Reader
-	flate.Resetter
-}
-
 // stream is a member's data, read as its local header says: by the method
 // and over the bytes that header gives, as Info-ZIP reads it, whatever the
 // central directory says of them. Its end is an error when the data is not
@@ -597,8 +590,7 @@ func (s *stream) Read(buf []byte) (int, error) {
 	}
 
 	// An error of the archive's own file is neither: it stays what it is.
-	var corrupt flate.CorruptInputError
-	if errors.As(err, &corrupt) || errors.Is(err, deflate64.ErrCorrupt) || errors.Is(err, io.ErrUnexpectedEOF) {
+	if errors.Is(err, inflate.ErrCorrupt) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return held, errInflate
 	}
 
@@ -635,8 +627,8 @@ func (s *stream) ended() error {
 // that names a method with no decompressor is an error of the data's first
 // read, once the member's file is made, as it is to Info-ZIP.
 //
-// One member's data is read at a time: the inflater of each kind is the
-// archive's, and the next member takes it.
+// One member's data is read at a time: the inflater is the archive's, and
+// the next member takes it.
 func (a *archive) content(member *zip.File) (*stream, error) {
 	if err := a.aside(member); err != nil {
 		return nil, err
@@ -666,35 +658,23 @@ func (a *archive) content(member *zip.File) (*stream, error) {
 	case imploded:
 		data.data = implode.NewReader(packed, read.flags, read.plain)
 	case zip.Deflate:
-		data.data = a.inflate(packed)
+		data.data = a.inflate(packed, inflate.Deflate)
 	case enhanced:
-		if a.inflater64 == nil {
-			a.inflater64 = deflate64.NewReader(packed)
-		} else {
-			a.inflater64.Reset(packed)
-		}
-
-		data.data = a.inflater64
+		data.data = a.inflate(packed, inflate.Deflate64)
 	}
 
 	return data, nil
 }
 
-// inflate is those bytes inflated, by the archive's flate reader once
-// there is one.
-func (a *archive) inflate(packed io.Reader) io.Reader {
-	if a.inflater != nil {
-		_ = a.inflater.Reset(packed, nil) // the error is a dictionary's, and there is none
-
-		return a.inflater
+// inflate is those bytes inflated, as a stream of that format.
+func (a *archive) inflate(packed io.Reader, format inflate.Format) io.Reader {
+	if a.inflater == nil {
+		a.inflater = inflate.NewReader(packed, format)
+	} else {
+		a.inflater.Reset(packed, format)
 	}
 
-	fresh := flate.NewReader(packed)
-	if kept, ok := fresh.(inflater); ok {
-		a.inflater = kept
-	}
-
-	return fresh
+	return a.inflater
 }
 
 // locals is where the central directory puts each member's local header:

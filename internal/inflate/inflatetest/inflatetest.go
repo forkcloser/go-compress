@@ -1,20 +1,22 @@
-// Package deflate64test writes Deflate64 streams for tests: nothing in this
-// module writes the format otherwise. It favours a stream a test can
-// choose the shape of over a small one.
-package deflate64test
+// Package inflatetest writes Deflate and Deflate64 streams for tests:
+// nothing in this module writes Deflate64 otherwise. It favours a stream a
+// test can choose the shape of over a small one.
+package inflatetest
 
 import (
 	"encoding/binary"
 	"math/bits"
 	"slices"
+
+	"github.com/forkcloser/go-compress/internal/inflate"
 )
 
-// The limits of the format, and those of Deflate, which a stream that
-// stays within reads the same by both.
+// The longest match of Deflate64 and the farthest back, and those of
+// Deflate.
 const (
 	Longest         = 65538
 	Farthest        = 65536
-	DeflateLongest  = 257 // 258 is written as the code Deflate64 reads otherwise
+	DeflateLongest  = 258
 	DeflateFarthest = 32768
 )
 
@@ -73,8 +75,12 @@ func same(data []byte, place, before, longest int) int {
 	return length
 }
 
-// Stream is a Deflate64 stream as it is written, bit by bit.
+// Stream is a stream as it is written, bit by bit.
 type Stream struct {
+	// Format is the one its matches are written in, which are to stay
+	// within what it has.
+	Format inflate.Format
+
 	out  []byte
 	bits uint64
 	held uint
@@ -173,7 +179,7 @@ func (s *Stream) Dynamic(tokens []Token, last bool) {
 			continue
 		}
 
-		length, _, _ := lengthCode(token.Length)
+		length, _, _ := lengthCode(token.Length, s.Format)
 		back, _, _ := backCode(token.Back)
 
 		used[length]++
@@ -282,7 +288,7 @@ func (s *Stream) tokens(tokens []Token, sizes, backs []int) {
 			continue
 		}
 
-		length, more, width := lengthCode(token.Length)
+		length, more, width := lengthCode(token.Length, s.Format)
 		s.Code(codes[length], sizes[length])
 		s.Bits(uint64(more), width) // #nosec G115 -- what is left of a length
 
@@ -353,13 +359,18 @@ func (b *Block) Bytes() []byte {
 }
 
 // lengthCode is the code of a match's length, and the bits that follow it.
+// The last code is the longest match of Deflate, and any longer one of
+// Deflate64, in which that length is written as the code before.
 //
 //nolint:mnd // the format's own numbers: the first length code, and the longest match before the last one
-func lengthCode(length int) (code, more int, width uint) {
+func lengthCode(length int, format inflate.Format) (code, more int, width uint) {
 	const last = 285
 
-	if length > 258 {
+	switch {
+	case length > DeflateLongest:
 		return last, length - 3, 16
+	case length == DeflateLongest && format == inflate.Deflate:
+		return last, 0, 0
 	}
 
 	base := []int{
