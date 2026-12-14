@@ -172,7 +172,9 @@ func (e *extractor) entry(file *zip.File) {
 	mode := file.Mode()
 
 	switch {
-	case strings.HasSuffix(file.Name, "/") || mode.IsDir():
+	// By its name alone, as to Info-ZIP: a mode that says directory does not
+	// make one of an entry that may carry data.
+	case strings.HasSuffix(file.Name, "/"):
 		if e.opts.junk {
 			return // -j makes no directories
 		}
