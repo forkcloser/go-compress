@@ -118,9 +118,11 @@ func TestContractBytesThatDoNotPrintAreOutBeforeANameIsLookedAt(t *testing.T) {
 	archive, out := one(t, ".\x05./x")
 	skipped := "warning:  skipped \"../\" path component(s) in .\x05./x\n"
 
-	status, _, stderr := run(t, "-o", archive, "-d", out)
-	if status != unzipcmd.ExitWarning || stderr != skipped || !slices.Equal(under(t, out), []string{"x"}) {
-		t.Errorf("a part that is \"..\": exit %d, stderr %q, created %q", status, stderr, under(t, out))
+	status, stdout, stderr := run(t, "-o", archive, "-d", out)
+	if status != unzipcmd.ExitWarning || !strings.Contains(stdout, skipped) || stderr != "" ||
+		!slices.Equal(under(t, out), []string{"x"}) {
+		t.Errorf("a part that is \"..\": exit %d, stdout %q, stderr %q, created %q",
+			status, stdout, stderr, under(t, out))
 	}
 
 	dir := t.TempDir()
@@ -130,7 +132,7 @@ func TestContractBytesThatDoNotPrintAreOutBeforeANameIsLookedAt(t *testing.T) {
 	lines := fmt.Sprintf("Archive:  %s\n%11s: %s/\n%11s: %-22s  \n",
 		archive, "creating", out+"/dir", "extracting", out+"/p/ab")
 
-	status, stdout, stderr := run(t, "-o", archive, "-d", out)
+	status, stdout, stderr = run(t, "-o", archive, "-d", out)
 	if status != unzipcmd.ExitOK || stdout != lines || stderr != "" ||
 		!slices.Equal(under(t, out), []string{"dir/", "p/", "p/ab"}) {
 		t.Errorf("a directory: exit %d\nstdout %q\nstderr %q\ncreated %q", status, stdout, stderr, under(t, out))

@@ -187,13 +187,14 @@ func (e *extractor) entry(file *zip.File) {
 }
 
 // memberName is where an entry lands: leading slashes and, before a slash,
-// ".." components dropped, each with Info-ZIP's warning, an empty or "." one
-// before a slash with none, a last one that is "." or ".." as "_" or "__",
-// the base name alone under -j, unless -^ without the bytes Info-ZIP leaves
-// out of a name, and unless -V without the VMS version number at its end; an
-// empty result is nothing to extract, and an error when the slashes were all
-// of the name. A file's name that ends with nothing once those are out is
-// Info-ZIP's error, after its directories are made.
+// ".." components dropped, each with Info-ZIP's warning, that of the second
+// on standard output and not under -q, an empty or "." one before a slash
+// with none, a last one that is "." or ".." as "_" or "__", the base name
+// alone under -j, unless -^ without the bytes Info-ZIP leaves out of a name,
+// and unless -V without the VMS version number at its end; an empty result
+// is nothing to extract, and an error when the slashes were all of the name.
+// A file's name that ends with nothing once those are out is Info-ZIP's
+// error, after its directories are made.
 func (e *extractor) memberName(file *zip.File) (string, bool) {
 	raw := file.Name
 
@@ -237,8 +238,11 @@ func (e *extractor) memberName(file *zip.File) (string, bool) {
 		}
 	}
 
-	if skipped {
-		e.warnf("warning:  skipped \"../\" path component(s) in %s", raw)
+	// Info-ZIP's, on standard output: neither said nor counted when quiet.
+	if skipped && !e.opts.quiet {
+		e.status = worse(e.status, ExitWarning)
+
+		fmt.Fprintf(e.stdout, "warning:  skipped \"../\" path component(s) in %s\n", processed(file))
 	}
 
 	if nameless {
