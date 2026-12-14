@@ -41,11 +41,12 @@ const (
 // how many headers it counts there: in sixteen bits, unless it is the zip64
 // one. A zip64 end record is elsewhere when it was found before its
 // locator, and not where the locator says; it is needed when it gives what
-// the plain end record leaves to it.
+// the plain end record leaves to it. The archive is parted when its end
+// record is of another disk than the first.
 type ending struct {
-	at, offset, size         int64
-	count                    uint64
-	zip64, elsewhere, needed bool
+	at, offset, size                 int64
+	count                            uint64
+	zip64, elsewhere, needed, parted bool
 }
 
 // What the end of a file lacks, which makes it no archive: an end record,
@@ -82,13 +83,15 @@ func readEnding(file io.ReaderAt, length int64) (ending, error) {
 		count:  uint64(binary.LittleEndian.Uint16(record[10:])),
 		size:   int64(binary.LittleEndian.Uint32(record[12:])),
 		offset: int64(binary.LittleEndian.Uint32(record[16:])),
+		parted: binary.LittleEndian.Uint16(record[4:]) != 0,
 	}
 
 	return end.wide(file, record[:endLength])
 }
 
 // wide is the ending the zip64 end record gives, when a locator of one disk
-// stands before the plain end record: the record is then where the locator
+// stands before a plain end record of that disk, or of a disk of all ones,
+// which is Info-ZIP's test of the two: the record is then where the locator
 // says or, when it is not, right before the locator, where it stands in an
 // archive that follows other bytes, which is Info-ZIP's guess; a locator
 // that leads past itself, or to no record at either place, leaves the file
@@ -115,6 +118,12 @@ func (e ending) wide(file io.ReaderAt, plain []byte) (ending, error) {
 		return e, nil
 	}
 
+	// Before the record is looked for: a locator that leads nowhere is
+	// nothing to an end record of another disk than its own.
+	if disk := binary.LittleEndian.Uint16(plain[4:]); disk != 0 && disk != math.MaxUint16 {
+		return e, nil
+	}
+
 	said := binary.LittleEndian.Uint64(locator[8:])
 	if said > math.MaxInt64 {
 		return ending{}, errNoRecord64
@@ -130,7 +139,7 @@ func (e ending) wide(file io.ReaderAt, plain []byte) (ending, error) {
 	if binary.LittleEndian.Uint16(plain[10:]) != math.MaxUint16 && e.size != math.MaxUint32 &&
 		e.offset != math.MaxUint32 {
 		if agrees(plain, record) {
-			e.at, e.zip64, e.needed = place, true, leaves(plain, record)
+			e.at, e.zip64, e.needed, e.parted = place, true, leaves(plain, record), false
 		}
 
 		return e, nil
@@ -312,7 +321,8 @@ func (e ending) directory(file io.ReaderAt) located {
 const report = "  (please check that you have transferred or created the zipfile in the\n" +
 	"  appropriate BINARY mode and that you have compiled UnZip properly)\n"
 
-// misplaced says what Info-ZIP says of an end record that is not where the
+// misplaced says what Info-ZIP says of an end record of another disk than
+// the first, which is a warning, then of one that is not where the
 // directory it describes would end, then of the directory where it was
 // looked for, and is the status that earns: an error when bytes are missing
 // before the end record, a warning when there are more than it accounts
@@ -324,6 +334,15 @@ const report = "  (please check that you have transferred or created the zipfile
 func (e ending) misplaced(out io.Writer, name string, found located) int {
 	extra := e.at - e.offset - e.size
 	status := ExitOK
+
+	if e.parted {
+		fmt.Fprintf(out, "warning [%s]:  zipfile claims to be last disk of a multi-part archive;\n"+
+			"  attempting to process anyway, assuming all parts have been concatenated\n"+
+			"  together in order.  Expect \"errors\" and warnings...true multi-part support\n"+
+			"  doesn't exist yet (coming soon).\n", name)
+
+		status = ExitWarning
+	}
 
 	switch {
 	case extra < 0:
