@@ -139,6 +139,8 @@ func members(opts *options, name string, found *archive, stdout, stderr io.Write
 		left = ExitNoMatch
 	}
 
+	found.asks = !opts.test && !opts.overwrite
+
 	// -l gives way to -t and to -p, as in Info-ZIP: asked with one of them,
 	// it is the test or the pipe that runs.
 	switch {
@@ -277,7 +279,7 @@ func extract(opts *options, files []*zip.File, found *archive, stdout, stderr io
 
 	run := &extractor{opts: opts, found: found, root: root, stdout: stdout, stderr: stderr}
 
-	for file := range found.read(found.fault.through(files, stderr), stderr, &run.status) {
+	for file := range found.read(found.fault.through(files, stderr, found.aside), stderr, &run.status) {
 		run.entry(file)
 	}
 
