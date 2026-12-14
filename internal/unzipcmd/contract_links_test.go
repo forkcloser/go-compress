@@ -240,8 +240,8 @@ func twoLinks(t *testing.T) string {
 // TestContractALinkReplacedBeforeTheEnd: under -o an entry of a link's name
 // met after it takes the place of the file that stood for the link. That
 // entry stays, as the later of two entries of any name does: the link is
-// not made and is said to have failed, and the status is left as it was.
-// With -n the link is the one that stays.
+// not made and is said to have failed, which is an error: status 2. With
+// -n the link is the one that stays.
 func TestContractALinkReplacedBeforeTheEnd(t *testing.T) {
 	t.Parallel()
 
@@ -252,7 +252,7 @@ func TestContractALinkReplacedBeforeTheEnd(t *testing.T) {
 		failed := "warning:  deferred symlink (" + into + "/x) failed:\n          invalid placeholder file\n"
 
 		status, _, stderr := run(t, options, archive, "-d", into)
-		if status != unzipcmd.ExitOK || stderr != failed {
+		if status != unzipcmd.ExitError || stderr != failed {
 			t.Errorf("unzip %s: exit %d, stderr %q", options, status, stderr)
 		}
 
@@ -266,7 +266,7 @@ func TestContractALinkReplacedBeforeTheEnd(t *testing.T) {
 	into := t.TempDir()
 	failed := "warning:  deferred symlink (" + into + "/x) failed:\n          invalid placeholder file\n"
 
-	if status, _, stderr := run(t, "-qo", twoLinks(t), "-d", into); status != unzipcmd.ExitOK || stderr != failed {
+	if status, _, stderr := run(t, "-qo", twoLinks(t), "-d", into); status != unzipcmd.ExitError || stderr != failed {
 		t.Errorf("unzip -qo of two links: exit %d, stderr %q", status, stderr)
 	}
 
@@ -287,10 +287,10 @@ func TestContractALinkReplacedBeforeTheEnd(t *testing.T) {
 }
 
 // TestContractALinkReplacedBeforeTheEndAsInfoZIP: Info-ZIP writes the same
-// on both streams and ends with the same status. The source leaves the
-// status as it was after the link it does not make (extract.c:
-// set_deferred_symlink returns nothing); Apple's build, which says of
-// itself that it is modified, ends with 2.
+// on both streams, and its build for macOS, which says of itself that it
+// is modified, ends with the same status: 2 after the link it does not
+// make. The source leaves the status as it was (extract.c:
+// set_deferred_symlink returns nothing), and is not followed in that.
 func TestContractALinkReplacedBeforeTheEndAsInfoZIP(t *testing.T) {
 	t.Parallel()
 
@@ -305,12 +305,12 @@ func TestContractALinkReplacedBeforeTheEndAsInfoZIP(t *testing.T) {
 
 			wantStatus, wantStdout, wantStderr := theirs(t, options, archive, "-d", their)
 
-			if replaced := options != "-n"; replaced && apple {
-				if wantStatus != unzipcmd.ExitError {
-					t.Errorf("unzip %s: Apple's build: exit %d", options, wantStatus)
+			if replaced := options != "-n"; replaced && !apple {
+				if wantStatus != unzipcmd.ExitOK {
+					t.Errorf("unzip %s: Info-ZIP's source: exit %d", options, wantStatus)
 				}
 
-				wantStatus = unzipcmd.ExitOK
+				wantStatus = unzipcmd.ExitError
 			}
 
 			status, stdout, stderr := run(t, options, archive, "-d", mine)
