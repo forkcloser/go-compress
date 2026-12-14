@@ -50,9 +50,13 @@
 // gives whole, is not the archive's: the end record is read as written.
 // An end record of another disk than the first, by its own number, is
 // Info-ZIP's warning that the file claims to be the last disk of several,
-// said before the rest, and status 1; all ones there are the first disk
-// when a zip64 end record gives it. A zip64 locator is not followed from
-// an end record of another disk than its own, as Info-ZIP does not.
+// said before the rest, and status 1; all ones there are the disk a zip64
+// locator puts its record on, when that record is the archive's. A zip64
+// locator is followed as Info-ZIP follows it, and not as archive/zip does,
+// which takes one of a single disk alone: from an end record of the last
+// of the disks the locator counts, or of a disk of all ones, to a record
+// on the disk the locator names. From another end record, or to a record
+// on another disk, it is not followed.
 //
 // An archive whose central directory does not read to the end its end
 // record counts is worked on as far as its headers read, as Info-ZIP works
