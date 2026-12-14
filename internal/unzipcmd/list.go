@@ -57,8 +57,9 @@ func list(files []*zip.File, stdout io.Writer, quieter, whole bool) {
 // follows is a warning, which the summary calls a warning-error. Asked to be
 // quieter, a test says what is wrong and no summary: the status is the same.
 func test(
-	opts *options, name string, files []*zip.File, stopped fault, missed unmatched, left int, stdout io.Writer,
+	opts *options, name string, files []*zip.File, found *archive, missed unmatched, left int, stdout io.Writer,
 ) int {
+	stopped := found.fault
 	status := ExitOK
 	tested, unsupported := 0, 0
 	quiet := opts.quiet
@@ -69,6 +70,8 @@ func test(
 	}
 
 	for file := range stopped.through(files, stdout) {
+		status = worse(status, found.named(file, stdout))
+
 		err := discard(file)
 		skip := skipped(stdout, file.Name, err, quiet)
 
@@ -139,10 +142,12 @@ func discard(file *zip.File) error {
 
 // pipe is -p: the files' content to standard output, nothing else; a
 // damaged entry is reported in the words extraction and -t use.
-func pipe(files []*zip.File, stopped fault, stdout, stderr io.Writer) int {
+func pipe(files []*zip.File, found *archive, stdout, stderr io.Writer) int {
 	status := ExitOK
 
-	for file := range stopped.through(files, stderr) {
+	for file := range found.fault.through(files, stderr) {
+		status = worse(status, found.named(file, stderr))
+
 		err := copyContent(stdout, file)
 		if err == nil {
 			continue
