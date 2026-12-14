@@ -465,9 +465,10 @@ func (e *extractor) file(name string, file *zip.File, mode os.FileMode) {
 		return
 	}
 
-	// An entry whose CRC is wrong has all its data: Info-ZIP leaves it,
-	// with its mode and its time like any other, and says what is wrong.
-	copied := copyData(out, data)
+	// An entry whose CRC is wrong has all its data, and one that stops
+	// inflating the windows written of it: Info-ZIP leaves either, with its
+	// mode and its time like any other, and says what is wrong.
+	copied := e.found.copyData(out, data)
 
 	// Info-ZIP has made the file before it looks at the method: it stays.
 	if errors.Is(copied, errUnknown) {
@@ -478,7 +479,7 @@ func (e *extractor) file(name string, file *zip.File, mode os.FileMode) {
 		return
 	}
 
-	if copied != nil && !errors.Is(copied, errCRC) {
+	if copied != nil && !errors.Is(copied, errCRC) && !errors.Is(copied, errInflate) {
 		_ = out.Close()
 		_ = e.root.Remove(name)
 
@@ -522,20 +523,26 @@ func verb(method uint16) string {
 	return "inflating"
 }
 
-// damaged says that an entry's data is not what its CRC says, as Info-ZIP
-// does: after the line that names the entry, which it leaves open on
-// standard output, or after the entry's path when quiet.
+// damaged says that an entry's data is not what its CRC says, or does not
+// inflate, as Info-ZIP does: after the line that names the entry, which it
+// leaves open on standard output, or with the entry's path when quiet.
 func (e *extractor) damaged(name string, method uint16, mismatch error) {
 	e.status = worse(e.status, ExitError)
 
-	if e.opts.quiet {
+	inflating := errors.Is(mismatch, errInflate)
+
+	switch {
+	case e.opts.quiet && inflating:
+		fmt.Fprintf(e.stderr, uninflatedQuietly, mismatch, e.display(name))
+	case e.opts.quiet:
 		fmt.Fprintf(e.stderr, damagedQuietly, e.display(name), mismatch)
-
-		return
+	case inflating:
+		fmt.Fprintf(e.stdout, "%11s: %-22s  ", verb(method), e.display(name))
+		fmt.Fprintf(e.stderr, uninflated, mismatch)
+	default:
+		fmt.Fprintf(e.stdout, "%11s: %-22s  ", verb(method), e.display(name))
+		fmt.Fprintf(e.stderr, " %v\n", mismatch)
 	}
-
-	fmt.Fprintf(e.stdout, "%11s: %-22s  ", verb(method), e.display(name))
-	fmt.Fprintf(e.stderr, " %v\n", mismatch)
 }
 
 // skipped writes Info-ZIP's line for an entry it skips, under the name the
@@ -573,16 +580,35 @@ func (a *archive) copyContent(out io.Writer, member *zip.File) error {
 		return err
 	}
 
-	return copyData(out, data)
+	return a.copyData(out, data)
 }
 
-func copyData(out io.Writer, data io.Reader) error {
-	_, err := io.Copy(out, data) // #nosec G110 -- extracting the entry is the command
-	if err == nil || errors.Is(err, errCRC) || errors.Is(err, errUnknown) {
-		return err //nolint:wrapcheck // the member's own words, or none
+// copyData writes a member's data a window at a time, as Info-ZIP does: of
+// data that stops inflating, the windows it filled are written and what it
+// began of the next one is not.
+func (a *archive) copyData(out io.Writer, data *stream) error {
+	if a.window == nil {
+		a.window = make([]byte, window)
 	}
 
-	return fmt.Errorf("invalid compressed data to inflate: %w", err)
+	for {
+		held, err := io.ReadFull(data, a.window)
+		if errors.Is(err, errInflate) {
+			return err //nolint:wrapcheck // the member's own words
+		}
+
+		if _, failed := out.Write(a.window[:held]); failed != nil {
+			return failed //nolint:wrapcheck // the system's words for what it did not write
+		}
+
+		switch {
+		case err == nil:
+		case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+			return nil
+		default:
+			return err //nolint:wrapcheck // the member's own words
+		}
+	}
 }
 
 func (e *extractor) symlink(name string, file *zip.File) {
