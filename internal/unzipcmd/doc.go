@@ -35,6 +35,20 @@
 // reads the record at the last of all, out of the comment of an archive
 // that has one there, which is then empty to it, or another archive.
 //
+// The comment of an archive is displayed after the line that names the
+// archive, as Info-ZIP displays it, when the archive is listed, tested or
+// extracted, and before anything is said of the archive: up to its first
+// NUL byte, without its carriage returns, an escape character as "^[",
+// every other byte as it is, and a line feed after it when it does not end
+// with one. Nothing of it is written under -q or -p. The comment is the end
+// record's, displayed too when the zip64 end record its locator leads to
+// is not found. At the byte 0x13 Info-ZIP pauses, when it extracts: it
+// writes "--- Press `Q' to quit, or any other key to continue ---" on
+// standard error, waits for a key, covers the prompt, and ends there with
+// status 0 when the key is Q. This command writes the prompt and what
+// covers it, and reads no key: it goes on, as Info-ZIP does when nothing
+// is there to read.
+//
 // An archive whose end record is not where the central directory it
 // describes ends is read all the same, after Info-ZIP's words for the
 // difference: a warning, and status 1, for bytes before the archive that
