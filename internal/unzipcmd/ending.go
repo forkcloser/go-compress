@@ -44,13 +44,12 @@ const (
 // the plain end record leaves to it. The archive is parted when its end
 // record is of another disk than the first. The record covers another when
 // the signature of one follows it, in its comment: archive/zip reads that
-// one. The comment is the plain end record's, as much of it as the file
-// has.
+// one. The comment is the plain end record's.
 type ending struct {
 	at, offset, size                         int64
 	count                                    uint64
 	zip64, elsewhere, needed, parted, covers bool
-	comment                                  []byte
+	comment                                  remark
 }
 
 // How much the record at a signature is the archive's end record: it is the
@@ -87,9 +86,10 @@ var (
 // signatures in the end of the file, the record is at the last one that
 // begins where its directory ends and whose comment ends where the file
 // ends, which a sound archive has; without one, at the last whose comment
-// ends where the file ends; without one, at the last, when the comment its
-// record says it has fits in the file. Info-ZIP and archive/zip take the
-// last, and read out of its comment an archive that has one there.
+// ends where the file ends; without one, at the last, though the file ends
+// before the comment its record says it has: Info-ZIP reads that archive,
+// which archive/zip refuses. Info-ZIP and archive/zip take the last, and
+// read out of its comment an archive that has one there.
 func readEnding(file io.ReaderAt, length int64) (ending, error) {
 	span := min(searched, length)
 	tail := make([]byte, span)
@@ -112,13 +112,10 @@ func readEnding(file io.ReaderAt, length int64) (ending, error) {
 		}
 
 		end, err := recorded(file, tail[index:index+endLength], length-span+int64(index))
-		if off < 0 {
-			err = errNoEnd
-		}
 
 		// Whatever the record leads to: Info-ZIP displays the comment of an
 		// end record whose zip64 record is not found.
-		end.comment = tail[index+endLength : len(tail)-max(off, 0)]
+		end.comment = remark{text: tail[index+endLength : len(tail)-max(off, 0)], cut: off < 0}
 
 		if grade := standing(end, off, err); grade > best {
 			end.covers = best != 0
