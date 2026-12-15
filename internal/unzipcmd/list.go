@@ -11,15 +11,17 @@ import (
 
 // list is -l: Info-ZIP's short listing, each entry's time in the zone of
 // whoever lists it; one with the DOS fields alone has no other zone, and
-// reads as stored, a date no calendar has too. Asked to be quieter, it is
+// reads as stored, a date no calendar has too. After an entry's line comes
+// its comment, displayed as the archive's is and never paused, unless -q.
+// Asked to be quieter, it is
 // the entries' lines alone, without the heading and the totals. A listing
 // that is not whole, its directory having stopped before its end, has no
 // totals either. Info-ZIP reads every header of the directory on the way,
 // and says of one that its zip64 field is too short before its member's
 // line, a warning, whether the member is listed or not: that status.
-func (a *archive) list(files []*zip.File, stdout, stderr io.Writer, quieter, whole bool) int {
+func (a *archive) list(opts *options, files []*zip.File, stdout, stderr io.Writer, whole bool) int {
 	around := stdout
-	if quieter {
+	if opts.quieter {
 		around = io.Discard
 	}
 
@@ -50,6 +52,10 @@ func (a *archive) list(files []*zip.File, stdout, stderr io.Writer, quieter, who
 
 		fmt.Fprintf(stdout, "%9d  %02d-%02d-%04d %02d:%02d   %s\n", file.UncompressedSize64,
 			shown.Month, shown.Day, shown.Year, shown.Hour, shown.Minute, file.Name)
+
+		if !opts.quiet {
+			remark{text: []byte(file.Comment)}.display(stdout, stderr, false)
+		}
 	}
 
 	if whole {
