@@ -2,6 +2,7 @@ package unzipcmd_test
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/forkcloser/go-compress/internal/unzipcmd"
@@ -114,5 +115,28 @@ func TestContractAnEntryWithNoNameAsInfoZIP(t *testing.T) {
 	if status, _, stderr := run(t, "-o", archive, "-d", out); status != wantStatus || stderr != wantStderr {
 		t.Errorf("an empty name: exit %d, stderr %q; Info-ZIP: exit %d, stderr %q",
 			status, stderr, wantStatus, wantStderr)
+	}
+}
+
+// TestContractADirectoryThatIsNoneIsNoEntryWithNoName: a directory's name
+// that is nothing once "./" is out of it, and one that -j leaves nothing
+// of, are nothing to extract and nothing to say.
+func TestContractADirectoryThatIsNoneIsNoEntryWithNoName(t *testing.T) {
+	t.Parallel()
+
+	for name, flags := range map[string]string{"./": "-o", "/./": "-qo", "dir/": "-jo", "/dir/": "-qjo"} {
+		dir := t.TempDir()
+		out := filepath.Join(dir, "out")
+		archive := build(
+			t,
+			filepath.Join(dir, "a.zip"),
+			member{name: name},
+			member{name: "after.txt", data: "after\n", store: true},
+		)
+
+		status, _, stderr := run(t, flags, archive, "-d", out)
+		if stderr == noName || status == unzipcmd.ExitError || !slices.Equal(under(t, out), []string{"after.txt"}) {
+			t.Errorf("%q: unzip %s: exit %d, stderr %q, created %q", name, flags, status, stderr, under(t, out))
+		}
 	}
 }
