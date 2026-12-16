@@ -620,13 +620,11 @@ func (e *extractor) finishLinks() {
 			fmt.Fprintf(e.stdout, "  %-22s -> %s\n", e.display(link.name), link.target)
 		}
 
-		err := e.root.Remove(link.name)
-		if err == nil {
-			err = e.root.Symlink(link.target, link.name)
-		}
+		// A placeholder that stays is what the link then fails on.
+		_ = e.root.Remove(link.name)
 
-		if err != nil {
-			e.errorf("%s:  cannot create symbolic link: %v", e.display(link.name), reason(err))
+		if err := e.root.Symlink(link.target, link.name); err != nil {
+			e.errorf("symlink error: %v", reason(err))
 		}
 	}
 }
