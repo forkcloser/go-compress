@@ -17,12 +17,11 @@ type lister struct {
 	members *selection
 	stdout  io.Writer
 	stderr  io.Writer
-	width   int
 	failed  bool
 }
 
 func (l *lister) list(reader *tar.Reader) error {
-	l.width = ugsWidth
+	lines := longLines{out: l.stdout, numeric: l.opts.numericOwner}
 
 	for first := true; ; first = false {
 		header, err := next(reader)
@@ -39,8 +38,8 @@ func (l *lister) list(reader *tar.Reader) error {
 			continue
 		}
 
-		if l.opts.verbose {
-			l.long(header)
+		if l.opts.verbosity > 0 {
+			lines.print(header)
 		} else {
 			fmt.Fprintln(l.stdout, header.Name)
 		}
@@ -55,9 +54,20 @@ func (l *lister) list(reader *tar.Reader) error {
 	return nil
 }
 
-// long prints one entry as -tv does: mode, user/group, size, date, name,
-// and the link target of a symlink or hard link.
-func (l *lister) long(header *tar.Header) {
+// longLines prints entries in the long form, GNU tar's: what -tv lists,
+// and what a second -v prints of each entry archived or extracted. width
+// is that of the "user/group size" columns so far, ugsWidth at least.
+type longLines struct {
+	out     io.Writer
+	numeric bool // --numeric-owner: the owners by their numbers
+	width   int
+}
+
+// print is one entry's line: mode, user/group, size, date, name, and the
+// link target of a symlink or hard link.
+func (l *longLines) print(header *tar.Header) {
+	l.width = max(l.width, ugsWidth)
+
 	owner := l.owner(header.Uname, header.Uid) + "/" + l.owner(header.Gname, header.Gid)
 
 	size := strconv.FormatInt(header.Size, 10)
@@ -71,21 +81,21 @@ func (l *lister) long(header *tar.Header) {
 
 	when := header.ModTime.Local() //nolint:gosmopolitan // local time, as GNU tar lists it
 
-	fmt.Fprintf(l.stdout, "%s %s %*s %s %s", modeString(header), owner, l.width-len(owner)-1, size,
+	fmt.Fprintf(l.out, "%s %s %*s %s %s", modeString(header), owner, l.width-len(owner)-1, size,
 		when.Format("2006-01-02 15:04"), header.Name)
 
 	switch header.Typeflag {
 	case tar.TypeSymlink:
-		fmt.Fprintf(l.stdout, " -> %s", header.Linkname)
+		fmt.Fprintf(l.out, " -> %s", header.Linkname)
 	case tar.TypeLink:
-		fmt.Fprintf(l.stdout, " link to %s", header.Linkname)
+		fmt.Fprintf(l.out, " link to %s", header.Linkname)
 	}
 
-	fmt.Fprintln(l.stdout)
+	fmt.Fprintln(l.out)
 }
 
-func (l *lister) owner(name string, id int) string {
-	if name == "" || l.opts.numericOwner {
+func (l *longLines) owner(name string, id int) string {
+	if name == "" || l.numeric {
 		return strconv.Itoa(id)
 	}
 
