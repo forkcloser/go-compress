@@ -54,9 +54,15 @@ type members struct {
 // NewReader reads r's members one after another. Once the last is read,
 // Read answers io.EOF where the input ends, after zeros or not, and
 // garbage where it goes on with anything else: the data read stands
-// either way, and what garbage is worth is the caller's to say. The error
-// is the first member's header's.
+// either way, and what garbage is worth is the caller's to say: a nil one
+// ends the reading as the input's end does. The error is the first member's
+// header's.
 func NewReader(r io.Reader, garbage error) (io.ReadCloser, error) {
+	// A nil error from next would be a member to read, and there is none.
+	if garbage == nil {
+		garbage = io.EOF
+	}
+
 	// One buffer under every member: a member's own would take the bytes
 	// after it along.
 	source := bufio.NewReader(r)
