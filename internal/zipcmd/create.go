@@ -208,8 +208,11 @@ func openExisting(target string) (*archive, error) {
 		return nil, err //nolint:wrapcheck // a PathError, whose reason ioErrorf words
 	}
 
+	// A name archive/zip calls insecure, when the process is set to have
+	// them reported, comes with the archive: its entries are kept as they
+	// are.
 	reader, err := zip.NewReader(file, info.Size())
-	if err != nil {
+	if err != nil && (reader == nil || !errors.Is(err, zip.ErrInsecurePath)) {
 		_ = file.Close()
 
 		return nil, fmt.Errorf("%w: %w", errStructure, err)

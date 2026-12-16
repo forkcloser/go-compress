@@ -25,7 +25,7 @@ func (l *lister) list(reader *tar.Reader) error {
 	l.width = ugsWidth
 
 	for first := true; ; first = false {
-		header, err := reader.Next()
+		header, err := next(reader)
 		if isEOF(err) {
 			break
 		}

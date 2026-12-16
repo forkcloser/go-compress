@@ -183,7 +183,10 @@ func Untar(reader io.Reader, root *os.Root) error {
 			return nil
 		}
 
-		if err != nil {
+		// A name archive/tar calls insecure, when the process is set to
+		// have them reported, comes with its header: where a name may
+		// land is root's to settle.
+		if err != nil && (header == nil || !errors.Is(err, tar.ErrInsecurePath)) {
 			return source.Classify(err)
 		}
 

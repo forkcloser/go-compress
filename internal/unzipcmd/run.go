@@ -142,10 +142,10 @@ func work(opts *options, stdout, stderr io.Writer) int {
 func open(archive string, stdout, stderr io.Writer, quiet bool) (string, *zip.ReadCloser, int) {
 	name := archive
 
-	reader, err := zip.OpenReader(name)
+	reader, err := openReader(name)
 	if errors.Is(err, fs.ErrNotExist) && !strings.HasSuffix(strings.ToLower(name), ".zip") {
 		name += ".zip"
-		reader, err = zip.OpenReader(name)
+		reader, err = openReader(name)
 	}
 
 	if errors.Is(err, fs.ErrNotExist) {
@@ -175,6 +175,18 @@ func open(archive string, stdout, stderr io.Writer, quiet bool) (string, *zip.Re
 	}
 
 	return name, reader, ExitOK
+}
+
+// openReader is zip.OpenReader. A name archive/zip calls insecure, when the
+// process is set to have them reported, comes with the archive and is no
+// error here: what a name may reach is settled where it is extracted.
+func openReader(name string) (*zip.ReadCloser, error) {
+	reader, err := zip.OpenReader(name)
+	if reader != nil && errors.Is(err, zip.ErrInsecurePath) {
+		return reader, nil
+	}
+
+	return reader, err //nolint:wrapcheck // as OpenReader returns it, for open to word
 }
 
 // selectFiles is the entries to work on: those matching a member pattern

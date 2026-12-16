@@ -85,7 +85,7 @@ func special(header *tar.Header) os.FileMode {
 // reported and the run goes on, a broken archive ends it.
 func (e *extractor) extract(reader *tar.Reader) error {
 	for first := true; ; first = false {
-		header, err := reader.Next()
+		header, err := next(reader)
 		if isEOF(err) {
 			break
 		}
