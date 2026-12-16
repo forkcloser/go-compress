@@ -26,7 +26,7 @@ func listed(stdout string) string {
 // patterns are member patterns and the fixture's names each selects.
 func patterns() map[string]string {
 	return map[string]string{
-		"*":         "a.c d/a.c d/sub/b.txt d/sub/c.c",
+		"*":         "a.c d/a.c d/sub/b.txt d/sub/c.c aaab",
 		"*.c":       "a.c d/a.c d/sub/c.c",
 		"**c":       "a.c d/a.c d/sub/c.c",
 		"a.c*":      "a.c",
@@ -40,6 +40,9 @@ func patterns() map[string]string {
 		"?":         "",
 		"*sub*sub*": "",
 		"*.c?":      "",
+		"*aab*":     "aaab",
+		"*a.c*c":    "",
+		"a.c*c":     "",
 	}
 }
 
@@ -48,7 +51,8 @@ func named(t *testing.T) string {
 
 	return build(t, filepath.Join(t.TempDir(), "names.zip"),
 		member{name: "a.c", data: "1"}, member{name: "d/a.c", data: "2"},
-		member{name: "d/sub/b.txt", data: "3"}, member{name: "d/sub/c.c", data: "4"})
+		member{name: "d/sub/b.txt", data: "3"}, member{name: "d/sub/c.c", data: "4"},
+		member{name: "aaab", data: "5"})
 }
 
 // TestContractPatterns: in a member pattern "?" is any one character and
@@ -92,14 +96,17 @@ func TestContractPatternsAsInfoZIP(t *testing.T) {
 
 // TestContractPatternTime: a pattern is matched against a name in a time
 // that grows with the two lengths, not with every way the name can be
-// split between the pattern's stars: a name is the archive's to choose, up
-// to 65535 bytes of it.
+// split between the pattern's stars, and what follows the last star is
+// compared with the end of the name, not with every place of it: a name
+// is the archive's to choose, up to 65535 bytes of it.
 func TestContractPatternTime(t *testing.T) {
 	t.Parallel()
 
-	// A matching that tries every split does not end in any time; the one
-	// that passes takes seconds of a busy machine under the race detector.
-	const bound = time.Minute
+	// A matching that tries every split does not end in any time, and one
+	// that tries what follows the last star at every place of the name
+	// takes longer than this for the last row; the one that passes takes
+	// milliseconds, so a busy machine does not fail it.
+	const bound = 10 * time.Second
 
 	dir := t.TempDir()
 
@@ -107,10 +114,10 @@ func TestContractPatternTime(t *testing.T) {
 		name    string
 		pattern string
 	}{
-		{strings.Repeat("a", 200), "*a*a*a*a*a*a*a*a*b"},
-		{strings.Repeat("a/", 30000) + "b", "*/*/*.c"},
-		{strings.Repeat("a", 200), "*[a]*[a]*[a]*[a]*[a]*[a]*[a]*[a]*b"},
-		{strings.Repeat("a", 30000), "*" + strings.Repeat("[a-z]", 2000) + "b"},
+		{strings.Repeat("a", 200), "*a*a*a*a*a*a*a*a*b*"},
+		{strings.Repeat("a/", 30000) + "b", "*/*/*.c*"},
+		{strings.Repeat("a", 200), "*[a]*[a]*[a]*[a]*[a]*[a]*[a]*[a]*b*"},
+		{strings.Repeat("a", 65000), "*" + strings.Repeat("[bbbbbbbbbbbbbbbbbbbba]", 20000) + "b"},
 	} {
 		archive := build(t, filepath.Join(dir, "long.zip"), member{name: tc.name, data: "1"})
 		done := make(chan int)
@@ -123,10 +130,10 @@ func TestContractPatternTime(t *testing.T) {
 		select {
 		case status := <-done:
 			if status != unzipcmd.ExitNoMatch {
-				t.Errorf("%s against a name of %d bytes: exit %d", tc.pattern, len(tc.name), status)
+				t.Errorf("%.40s against a name of %d bytes: exit %d", tc.pattern, len(tc.name), status)
 			}
 		case <-time.After(bound):
-			t.Fatalf("%s against a name of %d bytes: still matching after %s", tc.pattern, len(tc.name), bound)
+			t.Fatalf("%.40s against a name of %d bytes: still matching after %s", tc.pattern, len(tc.name), bound)
 		}
 	}
 }

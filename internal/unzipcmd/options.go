@@ -166,40 +166,85 @@ func (o *options) cluster(letters string, following []string) (int, error) {
 // match is Info-ZIP's wildcard match: "*" is any run of characters, "/"
 // included, "?" any one character, "[...]" one of a list, and a backslash
 // makes the next character itself. A pattern with a bracket that nothing
-// closes, or that ends on a backslash, matches no name. Only the last "*"
-// is ever taken back, one character further each time: an earlier one
-// already holds the shortest run that lets the pattern get this far, and a
-// longer one opens nothing the last cannot reach. Trying every "*" again
-// costs the name's length to the power of their number, on a name the
-// archive chooses.
+// closes, or that ends on a backslash, matches no name. Every element but
+// "*" takes one character, so what follows the last "*" is compared with
+// the end of the name and nowhere else: sliding it along the name costs
+// the name's length times its own, on a name the archive chooses.
 func match(pattern, name string) bool {
+	lastStar, after := -1, 0
+
 	for index := 0; index < len(pattern); {
 		next, wellFormed := element(pattern, index)
 		if !wellFormed {
 			return false
 		}
 
+		if pattern[index] == '*' {
+			lastStar, after = index, 0
+		} else {
+			after++
+		}
+
 		index = next
 	}
 
+	if lastStar < 0 {
+		return len(name) == after && fits(pattern, name)
+	}
+
+	if len(name) < after {
+		return false
+	}
+
+	end := len(name) - after
+
+	return fits(pattern[lastStar+1:], name[end:]) && leads(pattern[:lastStar], name[:end])
+}
+
+// fits reports whether a pattern with no "*", of as many elements as the
+// name has characters, takes each of them.
+func fits(pattern, name string) bool {
+	index := 0
+
+	for i := range len(name) {
+		next, _ := element(pattern, index)
+		if !takes(pattern[index:next], name[i]) {
+			return false
+		}
+
+		index = next
+	}
+
+	return true
+}
+
+// leads reports whether the pattern matches a start of the name, whatever
+// follows. No "*" is ever taken back: each run between two of them is put
+// at the first place it fits, since an earlier "*" then holds the shortest
+// run that lets the pattern get this far, and a longer one opens nothing a
+// later one cannot reach. Trying every "*" again costs the name's length
+// to the power of their number.
+func leads(pattern, name string) bool {
 	inPattern, inName := 0, 0
 	star, resume := -1, 0
 
-	for inName < len(name) {
-		if inPattern < len(pattern) && pattern[inPattern] == '*' {
+	for inPattern < len(pattern) {
+		if pattern[inPattern] == '*' {
 			star, resume = inPattern, inName
 			inPattern++
 
 			continue
 		}
 
-		if inPattern < len(pattern) {
-			if next, _ := element(pattern, inPattern); takes(pattern[inPattern:next], name[inName]) {
-				inPattern = next
-				inName++
+		if inName == len(name) {
+			return false
+		}
 
-				continue
-			}
+		if next, _ := element(pattern, inPattern); takes(pattern[inPattern:next], name[inName]) {
+			inPattern = next
+			inName++
+
+			continue
 		}
 
 		if star < 0 {
@@ -210,7 +255,7 @@ func match(pattern, name string) bool {
 		inPattern, inName = star+1, resume
 	}
 
-	return strings.Trim(pattern[inPattern:], "*") == ""
+	return true
 }
 
 // element is where the pattern's element at a given place ends: one
