@@ -319,11 +319,11 @@ func (e *extractor) mkdir(name string, perm os.FileMode, file *zip.File) (made, 
 
 // exists is whether an entry's place is taken and must stay so: under -n
 // silently, otherwise with the warning that stands for Info-ZIP's prompt.
-// Under -o whatever is there is removed first, and stays only when the
-// system refuses that.
+// Under -o the file or the link there is deleted first, and stays only
+// when the system refuses that: a directory stays, as it does to unlink.
 func (e *extractor) exists(name string) bool {
 	if e.opts.overwrite {
-		err := e.root.Remove(name)
+		err := e.unlink(name)
 		if err == nil || errors.Is(err, fs.ErrNotExist) {
 			return false
 		}
