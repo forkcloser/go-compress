@@ -19,6 +19,7 @@ package codec
 
 import (
 	gobzip2 "compress/bzip2"
+	"errors"
 	"fmt"
 	"io"
 	"sync/atomic"
@@ -30,15 +31,22 @@ import (
 	uxz "github.com/forkcloser/go-xz/v2"
 
 	"github.com/forkcloser/go-compress/internal/constants"
+	"github.com/forkcloser/go-compress/internal/gzipfile"
 )
 
 // The raw constructors: each format's decoder or encoder as its library
 // builds it, errors as the library reports them, for Reader and Writer to
 // class. The decoders that are serial read ahead of their consumer.
 
-// Gzip is the gzip decoder.
+// errTrailingGarbage is what follows a gzip file's last member and is
+// neither padding nor a member.
+var errTrailingGarbage = errors.New("gzip: trailing garbage")
+
+// Gzip is the gzip decoder: a file's members one after another, and zeros
+// after the last for the padding gzip takes them for, where the decoder
+// alone takes them for a member that fails.
 func Gzip(r io.Reader) (io.ReadCloser, error) {
-	decoder, err := kgzip.NewReader(r)
+	decoder, err := gzipfile.NewReader(r, errTrailingGarbage)
 	if err != nil {
 		// No byte at all is the decoder's io.EOF: a stream cut short like
 		// any other, and no end of anything.

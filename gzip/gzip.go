@@ -29,10 +29,13 @@ func init() {
 	compress.Register("gzip", []byte{0x1F, 0x8B}, codec.Gzip)
 }
 
-// NewReader returns a reader that decompresses the gzip stream r holds. Its
-// errors are compress's classes: ErrCorrupt for a stream the decoder refuses
-// or cut short, one of no bytes included, ErrSource for a failure of r,
-// ErrClosed for a Read after Close.
+// NewReader returns a reader that decompresses the gzip stream r holds: its
+// members one after another, as gzip reads a file. Zeros after the last
+// member are padding and the stream's end; anything else there, a member
+// after padding included, is ErrCorrupt once what the members held is read.
+// Its errors are compress's classes: ErrCorrupt for a stream the decoder
+// refuses or cut short, one of no bytes included, ErrSource for a failure
+// of r, ErrClosed for a Read after Close.
 func NewReader(r io.Reader) (io.ReadCloser, error) {
 	return codec.Reader(codec.Gzip, r)
 }

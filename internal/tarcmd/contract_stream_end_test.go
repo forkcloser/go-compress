@@ -145,7 +145,7 @@ func TestContractAfterACompressedStream(t *testing.T) {
 		}
 
 		_, _, stderr := run(t, slices.Concat(whole, garbage), "-t")
-		if want := "tar: -: corrupt stream: trailing garbage\n" + fatal; stderr != want {
+		if want := "tar: -: corrupt stream: gzip: trailing garbage\n" + fatal; stderr != want {
 			t.Errorf("tar -t of a gzip archive and garbage says %q; want %q", stderr, want)
 		}
 	}
