@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 
 	"github.com/forkcloser/go-xos"
+
+	"github.com/forkcloser/go-compress/internal/codec"
 )
 
 // Exit statuses, GNU tar's, but for a usage error's.
@@ -199,6 +201,11 @@ func create(opts *options, stdin io.Reader, stdout *lines, stderr io.Writer) (fa
 	}
 
 	compressor, err := openWriter(createWrap(opts), opts.program, out)
+	if errors.Is(err, codec.ErrDestination) {
+		// The first bytes of a compressed archive, written as it is opened.
+		return false, false, cannotWrite(opts, err)
+	}
+
 	if err != nil {
 		return false, false, err
 	}
@@ -216,11 +223,11 @@ func create(opts *options, stdin io.Reader, stdout *lines, stderr io.Writer) (fa
 	}
 
 	if err := archiver.writer.Close(); err != nil {
-		return archiver.failed, archiver.changed, fmt.Errorf("Cannot write: %w", err)
+		return archiver.failed, archiver.changed, cannotWrite(opts, err)
 	}
 
 	if err := compressor.Close(); err != nil {
-		return archiver.failed, archiver.changed, fmt.Errorf("Cannot write: %w", err)
+		return archiver.failed, archiver.changed, cannotWrite(opts, err)
 	}
 
 	if file != nil {
