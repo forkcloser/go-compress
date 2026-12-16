@@ -109,3 +109,58 @@ func TestContractInteropOwnerByNumber(t *testing.T) {
 		}
 	}
 }
+
+// unknownNames is what --owner and --group take as a name the system has
+// no id for: one it does not know, and what is no number for not beginning
+// with a digit or not ending as one.
+func unknownNames() []string {
+	return []string{"no-such-name-for-sure", "+5", "-5", "12abc", ""}
+}
+
+// TestContractOwnerTheSystemDoesNotKnow: a name the system has no id for
+// is the name written, and the entry keeps the id of its file. A number
+// too large to be read is no name: it is refused.
+func TestContractOwnerTheSystemDoesNotKnow(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "f"), "f", 0o644)
+
+	plain, _ := mustRun(t, nil, "-cf", "-", "-C", dir, "f")
+	own := ownerOf(t, []byte(plain))
+
+	for _, name := range unknownNames() {
+		want := owned{own.uid, own.gid, name, name}
+
+		archive, _ := mustRun(t, nil, "-cf", "-", "--owner="+name, "--group="+name, "-C", dir, "f")
+		if got := ownerOf(t, []byte(archive)); got != want {
+			t.Errorf("--owner=%s --group=%s: %+v; want %+v", name, name, got, want)
+		}
+	}
+}
+
+// TestContractInteropOwnerTheSystemDoesNotKnow: GNU tar writes the same
+// ids and names for the same names.
+func TestContractInteropOwnerTheSystemDoesNotKnow(t *testing.T) {
+	t.Parallel()
+
+	system := gnuTar(t)
+
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "f"), "f", 0o644)
+
+	for _, name := range unknownNames() {
+		args := []string{"-cf", "-", "--owner=" + name, "--group=" + name, "-C", dir, "f"}
+
+		ours, _ := mustRun(t, nil, args...)
+
+		status, theirs, stderr := gnuWith(t, system, "", args...)
+		if status != 0 {
+			t.Fatalf("GNU tar %q: exit %d, %q", args, status, stderr)
+		}
+
+		if mine, their := ownerOf(t, []byte(ours)), ownerOf(t, []byte(theirs)); mine != their {
+			t.Errorf("%q: %+v; GNU tar's %+v", args, mine, their)
+		}
+	}
+}
