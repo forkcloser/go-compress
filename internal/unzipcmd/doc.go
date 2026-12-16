@@ -1,6 +1,10 @@
 // Package unzipcmd is the unzip command: Info-ZIP's grammar and behavior
 // for the subset of its options the rig's scripts use, on every platform,
-// in pure Go.
+// in pure Go. Options are read up to the archive's name, as Info-ZIP reads
+// them: a word after it is a member's name, or an exclude after -x,
+// whatever it begins with, but for the directory -d gives when none was
+// given yet. A name that follows that directory still belongs to the list
+// it stands in, where Info-ZIP drops it without a word.
 //
 // unzip [-options] archive[.zip] [member ...] [-x member ...] [-d dir]:
 // extracts the archive, or the members named, under dir or the current
