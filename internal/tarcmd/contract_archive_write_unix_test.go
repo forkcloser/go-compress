@@ -14,6 +14,39 @@ import (
 	"github.com/forkcloser/go-compress/internal/tarcmd"
 )
 
+// heldFifo is a new fifo with both of its ends open: the one read from, and
+// a writer's, which keeps a read waiting for bytes where it would end.
+//
+// Neither open waits for the other end. One that waits is interrupted now
+// and then where the system does not restart it, as on macOS; os opens
+// again, and the other end has by then seen this one come and go: a writer
+// is told of a broken pipe, and the open waits for one that has left.
+func heldFifo(t *testing.T) (string, *os.File, int) {
+	t.Helper()
+
+	fifo := filepath.Join(t.TempDir(), "fifo")
+
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Skipf("no fifo here: %v", err)
+	}
+
+	reading, err := syscall.Open(fifo, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writing, err := syscall.Open(fifo, syscall.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = syscall.SetNonblock(reading, false); err != nil {
+		t.Fatal(err)
+	}
+
+	return fifo, os.NewFile(uintptr(reading), fifo), writing
+}
+
 // TestContractArchiveFileThatCannotBeWritten: the archive named is the -f
 // file, and the reason the system's alone, plain or compressed: a fifo
 // whose reader went away.
@@ -23,11 +56,7 @@ func TestContractArchiveFileThatCannotBeWritten(t *testing.T) {
 	dir := unwritten(t, 1<<20)
 
 	for _, flag := range []string{"--no-recursion", "-z", "-J", "--zstd", "--lz4"} {
-		fifo := filepath.Join(t.TempDir(), "fifo")
-
-		if err := syscall.Mkfifo(fifo, 0o644); err != nil {
-			t.Skipf("no fifo here: %v", err)
-		}
+		fifo, reader, writing := heldFifo(t)
 
 		var diag bytes.Buffer
 
@@ -35,14 +64,29 @@ func TestContractArchiveFileThatCannotBeWritten(t *testing.T) {
 
 		go func() { status <- tarcmd.Run([]string{flag, "-cf", fifo, "-C", dir, "big"}, nil, nil, &diag, "test") }()
 
-		// Opened once the archive is, and closed with the file larger than
-		// a fifo holds still to come.
-		reader, err := os.Open(fifo)
-		if err != nil {
+		// The archive's first byte says tar has the fifo open, with the file
+		// larger than a fifo holds still to come.
+		first := make(chan error, 1)
+
+		go func() {
+			_, err := reader.Read(make([]byte, 1))
+			first <- err
+		}()
+
+		select {
+		case err := <-first:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case got := <-status:
+			t.Fatalf("%s: exit %d, %q, with nothing written to the archive", flag, got, diag.String())
+		}
+
+		if err := syscall.Close(writing); err != nil {
 			t.Fatal(err)
 		}
 
-		if err = reader.Close(); err != nil {
+		if err := reader.Close(); err != nil {
 			t.Fatal(err)
 		}
 
