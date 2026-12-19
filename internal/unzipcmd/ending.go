@@ -44,11 +44,13 @@ const (
 // the plain end record leaves to it. The archive is parted when its end
 // record is of another disk than the first. The record covers another when
 // the signature of one follows it, in its comment: archive/zip reads that
-// one.
+// one. The comment is the plain end record's, as much of it as the file
+// has.
 type ending struct {
 	at, offset, size                         int64
 	count                                    uint64
 	zip64, elsewhere, needed, parted, covers bool
+	comment                                  []byte
 }
 
 // How much the record at a signature is the archive's end record: it is the
@@ -113,6 +115,10 @@ func readEnding(file io.ReaderAt, length int64) (ending, error) {
 		if off < 0 {
 			err = errNoEnd
 		}
+
+		// Whatever the record leads to: Info-ZIP displays the comment of an
+		// end record whose zip64 record is not found.
+		end.comment = tail[index+endLength : len(tail)-max(off, 0)]
 
 		if grade := standing(end, off, err); grade > best {
 			end.covers = best != 0
