@@ -227,6 +227,125 @@ func TestContractAMethodOnlyTheLocalHeaderNames(t *testing.T) {
 	}
 }
 
+// leftUnread is members whose local header alone names a method there is
+// no decompressor for, by the mode the directory gives them.
+func leftUnread() map[string]twoHeaded {
+	unknown := func(r *reading) { r.method = 99 }
+
+	return map[string]twoHeaded{
+		"a file anyone runs":   {data: "data\n", mode: 0o100755, local: unknown},
+		"a file its owner has": {data: "data\n", mode: 0o100600, local: unknown},
+		"a file nobody writes": {data: "data\n", mode: 0o100444, local: unknown},
+		"a link":               {data: "target", mode: 0o120777, local: unknown},
+		"a link of no length": {
+			data:  "target",
+			mode:  0o120777,
+			local: func(r *reading) { r.method, r.plain = 99, 0 },
+		},
+		"a link its owner has":  {data: "target", mode: 0o120700, local: unknown},
+		"a file of a mode of 0": {data: "data\n", mode: 0o100000, local: unknown},
+	}
+}
+
+// madeHere is the mode of a file the system makes when it is asked for one
+// that anyone reads and writes: what the umask leaves of that.
+func madeHere(t *testing.T) os.FileMode {
+	t.Helper()
+
+	name := filepath.Join(t.TempDir(), "made")
+
+	made, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = made.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := os.Lstat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return info.Mode()
+}
+
+// TestContractAFileLeftForAnUnknownMethodKeepsTheModeItWasMadeWith: the
+// empty file left for a member whose method only the local header names,
+// with no decompressor for it, is a file as the system makes one, through
+// the umask, whatever mode the member has and though it is a link:
+// Info-ZIP gives a file its member's mode once it has written it, and has
+// not written this one.
+func TestContractAFileLeftForAnUnknownMethodKeepsTheModeItWasMadeWith(t *testing.T) {
+	t.Parallel()
+
+	want := madeHere(t)
+
+	for name, member := range leftUnread() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			archive, dir := member.archive(t)
+			out := filepath.Join(dir, "out")
+
+			status, _, stderr := run(t, "-o", archive, "-d", out)
+			if status != unzipcmd.ExitWarning || stderr != out+"/m:  unknown compression method\n" {
+				t.Errorf("exit %d\nstderr %q", status, stderr)
+			}
+
+			info, err := os.Lstat(filepath.Join(out, "m"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if info.Mode() != want || info.Size() != 0 {
+				t.Errorf("left %v of %d bytes, want %v of none", info.Mode(), info.Size(), want)
+			}
+		})
+	}
+}
+
+// TestContractAFileLeftForAnUnknownMethodAsInfoZIP: Info-ZIP leaves a file
+// of the same mode, with the same status and the same lines.
+func TestContractAFileLeftForAnUnknownMethodAsInfoZIP(t *testing.T) {
+	t.Parallel()
+
+	for name, member := range leftUnread() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			archive, _ := member.archive(t)
+
+			// Whole, since the system's unzip may write the path it resolved.
+			out, theirOut := resolved(t, t.TempDir()), resolved(t, t.TempDir())
+
+			wantStatus, wantStdout, wantStderr := theirs(t, "-o", archive, "-d", theirOut)
+			status, stdout, stderr := run(t, "-o", archive, "-d", out)
+
+			if status != wantStatus || stdout != wantStdout ||
+				stderr != strings.ReplaceAll(wantStderr, theirOut, out) {
+				t.Errorf("exit %d\nstdout %q\nstderr %q\nInfo-ZIP: exit %d\nstdout %q\nstderr %q",
+					status, stdout, stderr, wantStatus, wantStdout, wantStderr)
+			}
+
+			found, err := os.Lstat(filepath.Join(out, "m"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			left, err := os.Lstat(filepath.Join(theirOut, "m"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if found.Mode() != left.Mode() || found.Size() != left.Size() {
+				t.Errorf("left %v of %d bytes, Info-ZIP %v of %d", found.Mode(), found.Size(), left.Mode(), left.Size())
+			}
+		})
+	}
+}
+
 // TestContractAMemberAfterOneThatDoesNotInflate: a member is inflated
 // whole after one whose data stopped the inflating before its end.
 func TestContractAMemberAfterOneThatDoesNotInflate(t *testing.T) {
