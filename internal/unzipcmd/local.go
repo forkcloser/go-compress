@@ -365,12 +365,15 @@ type inflater interface {
 // and over the bytes that header gives, as Info-ZIP reads it, whatever the
 // central directory says of them. Its end is an error when the data is not
 // what the CRC says: errCRC with the two values, as Info-ZIP writes them.
-// Data that stops inflating is errInflate.
+// Data that stops inflating is errInflate. Its plain length is the one that
+// header gives it, which the data may not have, or what it holds when it is
+// stored.
 type stream struct {
 	data   io.Reader
 	method uint16
 	sum    hash.Hash32
 	want   uint32
+	plain  uint64
 }
 
 func (s *stream) Read(buf []byte) (int, error) {
@@ -416,13 +419,14 @@ func (a *archive) content(member *zip.File) (*stream, error) {
 		return nil, fmt.Errorf("cannot open entry: %w", err)
 	}
 
-	data := &stream{method: read.method, sum: crc32.NewIEEE(), want: read.crc}
+	data := &stream{method: read.method, sum: crc32.NewIEEE(), want: read.crc, plain: read.plain}
 	packed := io.NewSectionReader(a.file, read.data, int64(min(read.packed, math.MaxInt64)))
 
 	// Any other method is the error of the first read.
 	switch read.method {
 	case zip.Store:
-		data.data = packed
+		// As long as what it holds, whatever its header says it is.
+		data.data, data.plain = packed, read.packed
 	case zip.Deflate:
 		data.data = a.inflate(packed)
 	}
