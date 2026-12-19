@@ -54,6 +54,11 @@
 // An archive whose end record counts no header, in a directory of no
 // length, is empty wherever the record puts that directory; Info-ZIP takes
 // it for empty at offset 0 alone, and elsewhere does not find it.
+// A directory that reads to its count, and that no end record follows, the
+// plain one or the zip64 one the archive has, is noted in Info-ZIP's words
+// after all else, and the status is 1 when nothing else happened; no end
+// record is looked for there when the plain one leaves a field to the
+// zip64 one.
 //
 // unzip [-options] archive[.zip] [member ...] [-x member ...] [-d dir]:
 // extracts the archive, or the members named, under dir or the current
