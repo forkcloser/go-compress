@@ -110,8 +110,6 @@ func methodName(method uint16) string {
 	switch method {
 	case 2, 3, 4, 5:
 		return "reduce"
-	case 6:
-		return "implode"
 	case 7:
 		return "tokenize"
 	case 10:
@@ -588,7 +586,7 @@ func (e *extractor) write(name string, file *zip.File, mode os.FileMode, data *s
 		return
 	}
 
-	if copied != nil && !errors.Is(copied, errCRC) && !errors.Is(copied, errInflate) {
+	if copied != nil && !kept(copied) {
 		_ = out.Close()
 		_ = e.root.Remove(name)
 
@@ -630,31 +628,58 @@ func verb(method uint16) string {
 		return "extracting"
 	case shrunk:
 		return "unshrinking"
+	case imploded:
+		return "exploding"
 	}
 
 	return "inflating"
 }
 
-// damaged says that an entry's data is not what its CRC says, or does not
-// inflate, as Info-ZIP does: after the line that names the entry, which it
-// leaves open on standard output, or with the entry's path when quiet.
+// damaged says that an entry's data is not what its CRC says, does not
+// inflate, or needed another number of bytes than it has, as Info-ZIP
+// does: after the line that names the entry, which it leaves open on
+// standard output, or with the entry's path when quiet.
 func (e *extractor) damaged(name string, method uint16, mismatch error) {
+	quiet := e.opts.quiet
+	if !quiet {
+		fmt.Fprintf(e.stdout, "%11s: %-22s  ", verb(method), e.display(name))
+	}
+
+	if _, mismatch = e.fitted(name, mismatch); mismatch == nil {
+		return
+	}
+
 	e.status = worse(e.status, ExitError)
 
 	inflating := errors.Is(mismatch, errInflate)
 
 	switch {
-	case e.opts.quiet && inflating:
+	case quiet && inflating:
 		fmt.Fprintf(e.stderr, uninflatedQuietly, mismatch, e.display(name))
-	case e.opts.quiet:
+	case quiet:
 		fmt.Fprintf(e.stderr, damagedQuietly, e.display(name), mismatch)
 	case inflating:
-		fmt.Fprintf(e.stdout, "%11s: %-22s  ", verb(method), e.display(name))
 		fmt.Fprintf(e.stderr, uninflated, mismatch)
 	default:
-		fmt.Fprintf(e.stdout, "%11s: %-22s  ", verb(method), e.display(name))
 		fmt.Fprintf(e.stderr, " %v\n", mismatch)
 	}
+}
+
+// fitted says Info-ZIP's lines for data that needed another number of
+// bytes than it has, and is what is left to say of the entry, which is
+// what its CRC says when that is something, after whether the lines were
+// said. Any other damage is left as it is.
+func (e *extractor) fitted(name string, damage error) (said bool, rest error) {
+	fit, ok := errors.AsType[*misfit](damage)
+	if !ok {
+		return false, damage
+	}
+
+	fmt.Fprint(e.stderr, fit.said(e.opts.quiet, e.display(name)))
+
+	e.status = worse(e.status, fit.status())
+
+	return true, fit.sum
 }
 
 // skipped writes Info-ZIP's line for an entry it skips, under the name the
@@ -766,7 +791,7 @@ func (e *extractor) symlink(name string, file *zip.File, mode os.FileMode) {
 	}
 
 	switch {
-	case damage == nil, errors.Is(damage, errCRC), errors.Is(damage, errInflate):
+	case damage == nil, kept(damage):
 		e.target(name, data, read, damage)
 	case errors.Is(damage, errUnknown):
 		// Info-ZIP has made the file before it looks at the method: it stays.
@@ -805,10 +830,6 @@ func (b *beginning) Write(data []byte) (int, error) {
 func (e *extractor) target(name string, data *stream, read *beginning, damage error) {
 	quiet, inflating := e.opts.quiet, errors.Is(damage, errInflate)
 
-	if damage != nil {
-		e.status = worse(e.status, ExitError)
-	}
-
 	// A stored link is announced as one; any other by its method.
 	announced := "linking"
 	if data.method != zip.Store {
@@ -817,6 +838,11 @@ func (e *extractor) target(name string, data *stream, read *beginning, damage er
 
 	if !quiet {
 		fmt.Fprintf(e.stdout, "%11s: %-22s  ", announced, e.display(name))
+	}
+
+	warned, damage := e.fitted(name, damage)
+	if damage != nil {
+		e.status = worse(e.status, ExitError)
 	}
 
 	switch {
@@ -846,7 +872,7 @@ func (e *extractor) target(name string, data *stream, read *beginning, damage er
 		fmt.Fprintf(e.stderr, damagedQuietly, e.display(name), damage)
 	case damage != nil:
 		fmt.Fprintf(e.stderr, " %v\n", damage)
-	case !quiet && !failed:
+	case !quiet && !failed && !warned:
 		fmt.Fprint(e.stdout, "\n")
 	}
 }

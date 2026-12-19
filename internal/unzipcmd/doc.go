@@ -110,19 +110,18 @@
 // takes no answer: the member is set aside, as Info-ZIP sets it aside when
 // nothing answers, and counted with those skipped, status 81.
 //
-// The methods read are those of a member that is stored, shrunk, deflated,
-// or written by Deflate64: 0, 1, 8 and 9. A member skipped for its version
-// or its method is set aside where Info-ZIP sets it aside, as it reads the
-// headers of the central directory and before it works on a member: its line
-// comes before those of the other members, wherever it stands among them. It
-// is skipped by its header alone, whatever it is: a directory is not made,
-// nothing is said of its name, and one that is encrypted too is set aside.
-// Info-ZIP reads headers until it has 16384 members to work on, works on
-// those, and goes on: in a larger archive the lines come before the members
-// of each such block. The line names the method as Info-ZIP names those it
-// knows, "`bzip2' method not supported", and gives the number of any other,
-// "unsupported compression method 99". One of the methods so named Info-ZIP
-// reads and this command does not: implode.
+// The methods read are those of a member that is stored, shrunk, imploded,
+// deflated, or written by Deflate64: 0, 1, 6, 8 and 9. A member skipped for
+// its version or its method is set aside where Info-ZIP sets it aside, as it
+// reads the headers of the central directory and before it works on a
+// member: its line comes before those of the other members, wherever it
+// stands among them. It is skipped by its header alone, whatever it is: a
+// directory is not made, nothing is said of its name, and one that is
+// encrypted too is set aside. Info-ZIP reads headers until it has 16384
+// members to work on, works on those, and goes on: in a larger archive the
+// lines come before the members of each such block. The line names the
+// method as Info-ZIP names those it knows, "`bzip2' method not supported",
+// and gives the number of any other, "unsupported compression method 99".
 //
 // A member's name ends at its first NUL byte, as it does to Info-ZIP, in
 // what is listed, tested, matched and created alike. An entry is a
@@ -229,6 +228,21 @@
 // when its codes widen past 13 bits, give a string of more than 8192 bytes,
 // or make more strings than there are codes. A member that is extracted is
 // named on a line that begins "unshrinking:".
+//
+// Imploded data has no end of its own either, and is read until it gave as
+// many bytes as the member's local header says the member is long, and the
+// rest of a match those end in: when the data ends first, the bits after it
+// are ones. It begins with the lengths of its codes, and is refused, in
+// Info-ZIP's "invalid compressed data to explode", when those are not the
+// lengths of whole codes. Data that needed fewer bytes than the member
+// holds is a warning, in Info-ZIP's two lines for it, and status 1: what is
+// said of the CRC follows it. Data that needed more is an error in the same
+// lines and status 2, and nothing is said of the CRC. All that was read is
+// written in both cases. A member that is extracted is named on a line that
+// begins "exploding:", which is not ended when the warning follows it. The
+// build of Info-ZIP that macOS ships ends that line, and ends with 0 after
+// the warning or the error where the CRC agrees, when it extracts to a
+// file.
 //
 // An entry is created under its name without the bytes Info-ZIP leaves out
 // of one: those under a space, 127 and 255, which are out before the name's
