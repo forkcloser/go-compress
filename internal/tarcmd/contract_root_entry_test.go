@@ -104,32 +104,35 @@ func topped(t *testing.T, top string, when time.Time) []byte {
 }
 
 // TestContractStrippedToNothing: an entry --strip-components leaves no name
-// of is no entry of the directory extracted into. It is skipped, the
-// directory keeps its mode and its time, and -v does not name it.
+// of is no entry of the directory extracted into, with -P or without. It is
+// skipped, the directory keeps its mode and its time, and -v does not name
+// it.
 func TestContractStrippedToNothing(t *testing.T) {
 	t.Parallel()
 
 	when := time.Date(2020, time.January, 2, 3, 4, 5, 0, time.UTC)
 
 	for _, top := range []string{"top/", "./", "top"} {
-		dir := private(t)
-		stdout, _ := mustRun(t, topped(t, top, when), "-xvpf", "-", "--strip-components=1", "-C", dir)
+		for _, flags := range []string{"-xvpf", "-xvpPf"} {
+			dir := private(t)
+			stdout, _ := mustRun(t, topped(t, top, when), flags, "-", "--strip-components=1", "-C", dir)
 
-		if slices.Contains(strings.Split(stdout, "\n"), top) {
-			t.Errorf("%q: -v names the entry: %q", top, stdout)
-		}
+			if slices.Contains(strings.Split(stdout, "\n"), top) {
+				t.Errorf("%q, %s: -v names the entry: %q", top, flags, stdout)
+			}
 
-		info, err := os.Stat(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
+			info, err := os.Stat(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
-			t.Errorf("%q: the directory is left %v", top, info.Mode().Perm())
-		}
+			if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
+				t.Errorf("%q, %s: the directory is left %v", top, flags, info.Mode().Perm())
+			}
 
-		if info.ModTime().Equal(when) {
-			t.Errorf("%q: the directory has the entry's time", top)
+			if info.ModTime().Equal(when) {
+				t.Errorf("%q, %s: the directory has the entry's time", top, flags)
+			}
 		}
 	}
 }
@@ -179,11 +182,13 @@ func TestContractInteropOwnDirectoryEntry(t *testing.T) {
 		same(ownRoot(t, "./", when), flag, "-xf", "-")
 	}
 
-	for _, top := range []string{"top/", "./", "top"} {
-		same(topped(t, top, when), "-xpf", "-", "--strip-components=1")
-	}
+	for _, flags := range []string{"-xpf", "-xpPf"} {
+		for _, top := range []string{"top/", "./", "top"} {
+			same(topped(t, top, when), flags, "-", "--strip-components=1")
+		}
 
-	if ours, theirs := same(topped(t, "top/", when), "-xvpf", "-", "--strip-components=1"); ours != theirs {
-		t.Errorf("-v of a stripped tree prints %q; GNU tar's %q", ours, theirs)
+		if ours, theirs := same(topped(t, "top/", when), "-v", flags, "-", "--strip-components=1"); ours != theirs {
+			t.Errorf("-v %s of a stripped tree prints %q; GNU tar's %q", flags, ours, theirs)
+		}
 	}
 }
