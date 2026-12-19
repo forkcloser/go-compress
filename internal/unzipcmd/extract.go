@@ -116,8 +116,6 @@ func methodName(method uint16) string {
 		return "implode"
 	case 7:
 		return "tokenize"
-	case 9:
-		return "deflate64"
 	case 10:
 		return "DCL implode"
 	case 12:
