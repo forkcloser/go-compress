@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"errors"
+	"fmt"
 	"io"
 	"math/rand/v2"
 	"slices"
@@ -603,6 +604,127 @@ func TestRefusesWhatIsNoStream(t *testing.T) {
 			out, err := io.ReadAll(inflate.NewReader(bytes.NewReader(stream), format.format))
 			if !errors.Is(err, inflate.ErrCorrupt) {
 				t.Errorf("%s, as %s: %d bytes read, %v", name, which, len(out), err)
+			}
+		}
+	}
+}
+
+// TestIncompleteLiteralAndLengthCodes: a block whose literal and length
+// codes are none at all, or less than a whole code, is ErrIncomplete, in
+// both formats, whatever its distance codes are, and when its lengths come
+// in a first alphabet of one code. Too many of them is not, nor one code
+// of one bit, which is read, nor what is wrong with other codes, nor a
+// length in the bit that is no code of such a first alphabet.
+func TestIncompleteLiteralAndLengthCodes(t *testing.T) {
+	t.Parallel()
+
+	two := map[int]int{0: 1, 1: 1}
+	three := map[int]int{'a': 2, 'b': 2, 256: 2}
+	many := map[int]int{0: 1, 1: 1, 2: 1}
+
+	// The 258 lengths of a block, in a first alphabet whose one code, a
+	// bit of 0, is that symbol: each written as that bit, or as the other.
+	alone := func(symbol int, bit uint64) []byte {
+		stream := inflatetest.Alone(symbol)
+
+		for range 258 {
+			stream.Bits(bit, 1)
+		}
+
+		return stream.Bytes()
+	}
+
+	// The same as two runs of no length, of 138 and of 120.
+	runs := inflatetest.Alone(18)
+	runs.Bits(0, 1)
+	runs.Bits(127, 7)
+	runs.Bits(0, 1)
+	runs.Bits(109, 7)
+
+	for name, block := range map[string]struct {
+		stream     []byte
+		incomplete bool
+	}{
+		"no code at all":                    {inflatetest.Declared(257, 2, nil, two).Bytes(), true},
+		"three codes of two bits":           {inflatetest.Declared(257, 2, three, two).Bytes(), true},
+		"one code of two bits":              {inflatetest.Declared(257, 2, map[int]int{256: 2}, two).Bytes(), true},
+		"of fifteen bits":                   {inflatetest.Declared(257, 2, map[int]int{256: 15}, two).Bytes(), true},
+		"and too many distance codes":       {inflatetest.Declared(257, 3, three, many).Bytes(), true},
+		"by one first code, no length":      {alone(0, 0), true},
+		"by one first code, two runs":       {runs.Bytes(), true},
+		"by one first code, nine bits each": {alone(9, 0), true},
+		"by one first code, one bit each":   {alone(1, 0), false},
+		"by the bit that is no first code":  {alone(0, 1), false},
+		"too many codes":                    {inflatetest.Declared(257, 2, map[int]int{'a': 1, 'b': 1, 256: 1}, two).Bytes(), false},
+		"too many, a long one in a short":   {inflatetest.Declared(257, 2, map[int]int{0: 1, 1: 1, 256: 10}, two).Bytes(), false},
+		"a whole code, too many distances":  {inflatetest.Declared(258, 3, four(), many).Bytes(), false},
+		"one code of one bit, then no code": {inflatetest.Declared(257, 2, map[int]int{'a': 1}, two).Symbols('a').Bits(1, 1).Bytes(), false},
+	} {
+		// What follows is never what was missing.
+		stream := slices.Concat(block.stream, make([]byte, 64))
+
+		for which, format := range formats() {
+			_, err := io.ReadAll(inflate.NewReader(bytes.NewReader(stream), format.format))
+			if !errors.Is(err, inflate.ErrCorrupt) || errors.Is(err, inflate.ErrIncomplete) != block.incomplete {
+				t.Errorf("%s, as %s: %v", name, which, err)
+			}
+		}
+	}
+}
+
+// TestTooManyCodesWhereTheStreamEnds: codes that are too many, a block's
+// first ones or its literal and length ones, are no stream whatever follows
+// them, and when nothing does: not a stream that ends too soon.
+func TestTooManyCodesWhereTheStreamEnds(t *testing.T) {
+	t.Parallel()
+
+	// A block's three first bits, its counts for 257 codes, one distance
+	// code and five lengths of the first alphabet, and those five of one
+	// bit: four bytes, to the bit.
+	var first inflatetest.Stream
+
+	first.Begin(2, true)
+	first.Bits(0, 5)
+	first.Bits(0, 5)
+	first.Bits(1, 4)
+
+	for range 5 {
+		first.Bits(1, 3)
+	}
+
+	streams := map[string][]byte{"the first codes": first.Bytes()}
+
+	// Blocks that end with the lengths of codes of one bit, three and more,
+	// of which those that end with a byte too are kept: how many codes one
+	// has, next to one another and apart, moves where its lengths end.
+	for together := range 12 {
+		for apart := 2; apart <= 12; apart++ {
+			sizes := map[int]int{256: 1}
+			for symbol := range together {
+				sizes[symbol] = 1
+			}
+
+			for symbol := range apart {
+				sizes[100+3*symbol] = 1
+			}
+
+			block := inflatetest.Declared(257, 1, sizes, nil)
+
+			if whole := block.Bytes(); len(block.Bits(0, 1).Bytes()) > len(whole) {
+				streams[fmt.Sprintf("%d literal and length codes, %d together", together+apart+1, together)] = whole
+			}
+		}
+	}
+
+	if len(streams) == 1 {
+		t.Fatal("no block ends with a byte")
+	}
+
+	for name, stream := range streams {
+		for which, format := range formats() {
+			_, err := io.ReadAll(inflate.NewReader(bytes.NewReader(stream), format.format))
+			if !errors.Is(err, inflate.ErrCorrupt) || errors.Is(err, inflate.ErrIncomplete) {
+				t.Errorf("%s, as %s: %v", name, which, err)
 			}
 		}
 	}

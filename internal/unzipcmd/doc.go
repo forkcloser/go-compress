@@ -210,15 +210,20 @@
 // Deflated data that does not inflate, of either kind, is Info-ZIP's
 // "invalid compressed data to inflate" and status 2: a line of its own after
 // the member's under -t and when extracting, one line that ends with the
-// member's name where no line named it. Of data that inflates for a while,
-// what -p writes and what the member's file holds is the windows of 65536
-// bytes that were filled before it stopped, as with Info-ZIP; the file is
-// left, with its mode and its time. Nothing is said of its CRC then, and the
-// status is 2 whatever that CRC is: the build of Info-ZIP that macOS ships
-// compares the two after the error, and ends with 0 where they agree. Some
-// damaged streams are refused that Info-ZIP inflates to their end and
+// member's name where no line named it. A block whose literal and length
+// codes are less than a whole code gets Info-ZIP's note first, "(incomplete
+// l-tree)", at the end of the member's line. Of data that inflates for a
+// while, what -p writes and what the member's file holds is the windows of
+// 65536 bytes that were filled before it stopped, as with Info-ZIP; the file
+// is left, with its mode and its time. Nothing is said of its CRC then, and
+// the status is 2 whatever that CRC is: the build of Info-ZIP that macOS
+// ships compares the two after the error, and ends with 0 where they agree.
+// Some damaged streams are refused that Info-ZIP inflates to their end and
 // reports for their CRC, a match that reaches back before the first byte for
-// one. The status is 2 from both, and the line is another.
+// one. The status is 2 from both, and the line is another. A block whose
+// code lengths come in a bit that is no code gets no note: where their
+// alphabet is one code of one bit Info-ZIP reads the other bit as that
+// code, and so comes to the note of the lengths it then has.
 //
 // Of either kind, blocks that are more than the format are read as
 // Info-ZIP reads them: one that declares 287 or 288 literal and length
