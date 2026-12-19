@@ -189,11 +189,11 @@ func (e *extractor) entry(file *zip.File) {
 // memberName is where an entry lands: leading slashes and, before a slash,
 // ".." components dropped, each with Info-ZIP's warning, an empty or "." one
 // before a slash with none, a last one that is "." or ".." as "_" or "__",
-// the base name alone under -j, and unless -^ without the bytes Info-ZIP
-// leaves out of a name; an empty result is nothing to extract, and an error
-// when the slashes were all of the name. A file's name that ends with
-// nothing once those bytes are out is Info-ZIP's error, after its
-// directories are made.
+// the base name alone under -j, unless -^ without the bytes Info-ZIP leaves
+// out of a name, and unless -V without the VMS version number at its end; an
+// empty result is nothing to extract, and an error when the slashes were all
+// of the name. A file's name that ends with nothing once those are out is
+// Info-ZIP's error, after its directories are made.
 func (e *extractor) memberName(file *zip.File) (string, bool) {
 	raw := file.Name
 
@@ -214,12 +214,19 @@ func (e *extractor) memberName(file *zip.File) (string, bool) {
 	}
 
 	parts := strings.Split(name, "/")
+	last := len(parts) - 1
+
+	if !e.opts.versions {
+		parts[last] = unversioned(parts[last])
+	}
+
+	nameless := parts[last] == "" && !partless(whole)
 	kept := parts[:0]
 	skipped := false
 
 	for index, part := range parts {
 		switch {
-		case index == len(parts)-1:
+		case index == last:
 			kept = append(kept, reserved(part))
 		case part == "..":
 			skipped = true
@@ -234,7 +241,7 @@ func (e *extractor) memberName(file *zip.File) (string, bool) {
 		e.warnf("warning:  skipped \"../\" path component(s) in %s", raw)
 	}
 
-	if partless(name) && !partless(whole) {
+	if nameless {
 		if e.parents(strings.Join(kept, "/"), file) {
 			e.errorf("mapname:  conversion of %s failed", processed(file))
 		}
@@ -266,6 +273,17 @@ func (e *extractor) unrooted(raw string) (string, bool) {
 	}
 
 	return name, true
+}
+
+// unversioned is the last part of a name without the VMS version number at
+// its end: a semicolon that digits alone follow, or nothing.
+func unversioned(part string) string {
+	semi := strings.LastIndexByte(part, ';')
+	if semi < 0 || strings.Trim(part[semi+1:], "0123456789") != "" {
+		return part
+	}
+
+	return part[:semi]
 }
 
 // reserved is the last part of a name as it is created: "." and "..", which
