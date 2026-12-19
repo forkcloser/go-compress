@@ -3,6 +3,7 @@ package unzipcmd
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -41,6 +42,7 @@ type options struct {
 	test      bool
 	pipe      bool
 	junk      bool
+	control   bool // -^
 	help      bool
 	exdir     string
 	archive   string
@@ -182,12 +184,25 @@ func (o *options) cluster(letters string, following []string) (int, error) {
 			o.exdir = following[0]
 
 			return 1, refused
+		case caret():
+			o.control = true
 		default:
 			refused = first(refused, fmt.Errorf("%w -- '%c'", errUsage, letter))
 		}
 	}
 
 	return 0, refused
+}
+
+// caret is the letter of the option that keeps every byte of a name, or no
+// letter at all where the backslash separates the elements of a path:
+// Info-ZIP's build for Windows has no such option.
+func caret() rune {
+	if filepath.Separator == '/' {
+		return '^'
+	}
+
+	return -1
 }
 
 // match is Info-ZIP's wildcard match: "*" is any run of characters, "/"
