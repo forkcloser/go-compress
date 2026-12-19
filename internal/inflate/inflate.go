@@ -407,24 +407,25 @@ func (r *Reader) measured(all []uint8) error {
 }
 
 // run reads how long the run of one of those codes is, writes it at the
-// next place in the lengths, and is the place after it. A run of the length
-// before needs one, and no run goes past the last length.
+// next place in the lengths, and is the place after it. No run goes past
+// the last length. Before the first length the length before is none, as
+// Info-ZIP has it: other readers of the format refuse a run of it there.
 func (r *Reader) run(code int, all []uint8, next int) (int, error) {
 	var (
-		width uint
-		least int
+		width uint = 7
+		least      = 11
 		value uint8
 	)
 
-	switch {
-	case code == again && next != 0:
-		width, least, value = 2, 3, all[next-1]
-	case code == zeros:
+	switch code {
+	case zeros:
 		width, least = 3, 3
-	case code == zerosFar:
-		width, least = 7, 11
-	default:
-		return next, ErrCorrupt
+	case again:
+		width, least = 2, 3
+
+		if next != 0 {
+			value = all[next-1]
+		}
 	}
 
 	count, err := r.take(width)
