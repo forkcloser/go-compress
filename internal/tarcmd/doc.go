@@ -38,6 +38,15 @@
 // run goes on); and 64 for a usage error.
 // Diagnostics go to standard error prefixed "tar: ".
 //
+// A member's name is printed, by --list and by -v, as GNU tar quotes it by
+// default: a backslash doubled, a control character as C writes it (\n,
+// \t) or in octal (\033), and in octal every byte that is no character
+// that prints in the environment's encoding. That encoding is UTF-8 when
+// the first that is set of LC_ALL, LC_CTYPE and LANG names it, after its
+// "." or alone, and ASCII otherwise, where GNU tar reads any encoding the
+// C library knows; with none of the three set it is ASCII, as in the C
+// locale, and UTF-8 on Windows.
+//
 // An archive is written plain, or in gzip, xz, zstd or lz4. bzip2 is read
 // and not written: on --create, -j, and under -a a name with a suffix GNU
 // tar gives to bzip2, compress, lzip, lzma or lzop, are usage errors,

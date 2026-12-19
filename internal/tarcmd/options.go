@@ -90,6 +90,7 @@ type options struct {
 	owner           *ownerSpec
 	group           *ownerSpec
 	numericOwner    bool
+	wide            bool // names print as UTF-8: the environment's encoding, read by Run
 	mtime           *time.Time
 	sortNames       bool
 	noRecursion     bool

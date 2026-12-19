@@ -21,7 +21,7 @@ type lister struct {
 }
 
 func (l *lister) list(reader *tar.Reader) error {
-	lines := longLines{out: l.stdout, numeric: l.opts.numericOwner}
+	lines := longLines{out: l.stdout, numeric: l.opts.numericOwner, wide: l.opts.wide}
 
 	for first := true; ; first = false {
 		header, err := next(reader)
@@ -41,7 +41,7 @@ func (l *lister) list(reader *tar.Reader) error {
 		if l.opts.verbosity > 0 {
 			lines.print(header)
 		} else {
-			fmt.Fprintln(l.stdout, header.Name)
+			fmt.Fprintln(l.stdout, quote(header.Name, l.opts.wide))
 		}
 	}
 
@@ -60,6 +60,7 @@ func (l *lister) list(reader *tar.Reader) error {
 type longLines struct {
 	out     io.Writer
 	numeric bool // --numeric-owner: the owners by their numbers
+	wide    bool // names print as UTF-8
 	width   int
 }
 
@@ -82,13 +83,13 @@ func (l *longLines) print(header *tar.Header) {
 	when := header.ModTime.Local() //nolint:gosmopolitan // local time, as GNU tar lists it
 
 	fmt.Fprintf(l.out, "%s %s %*s %s %s", modeString(header), owner, l.width-len(owner)-1, size,
-		when.Format("2006-01-02 15:04"), header.Name)
+		when.Format("2006-01-02 15:04"), quote(header.Name, l.wide))
 
 	switch header.Typeflag {
 	case tar.TypeSymlink:
-		fmt.Fprintf(l.out, " -> %s", header.Linkname)
+		fmt.Fprintf(l.out, " -> %s", quote(header.Linkname, l.wide))
 	case tar.TypeLink:
-		fmt.Fprintf(l.out, " link to %s", header.Linkname)
+		fmt.Fprintf(l.out, " link to %s", quote(header.Linkname, l.wide))
 	}
 
 	fmt.Fprintln(l.out)

@@ -256,7 +256,7 @@ func (c *creator) write(given string, header *tar.Header, content *os.File, info
 			line.Name = shown
 			c.lines.print(&line)
 		} else {
-			fmt.Fprintln(c.verbose, shown)
+			fmt.Fprintln(c.verbose, quote(shown, c.opts.wide))
 		}
 	}
 

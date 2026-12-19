@@ -92,6 +92,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, version strin
 		return ExitUsage
 	}
 
+	opts.wide = utf8Locale()
+
 	var (
 		failed, changed bool
 		told            = &lines{to: stdout}
@@ -212,7 +214,8 @@ func create(opts *options, stdin io.Reader, stdout *lines, stderr io.Writer) (fa
 
 	archiver := &creator{
 		opts: opts, writer: tar.NewWriter(compressor), stdin: stdin, verbose: verbose, stderr: stderr,
-		lines:   longLines{out: verbose}, // the owners as the entry has them: no names under --numeric-owner
+		// The owners as the entry has them: no names under --numeric-owner.
+		lines:   longLines{out: verbose, wide: opts.wide},
 		archive: regular(out),
 	}
 
@@ -310,7 +313,7 @@ func extract(opts *options, stdin io.Reader, stdout, stderr io.Writer) (bool, er
 
 	unpacker := &extractor{
 		opts: opts, members: members, root: root, base: base, stdout: stdout, stderr: stderr,
-		lines: longLines{out: stdout, numeric: opts.numericOwner},
+		lines: longLines{out: stdout, numeric: opts.numericOwner, wide: opts.wide},
 	}
 
 	if err := unpacker.extract(tar.NewReader(reader)); err != nil {

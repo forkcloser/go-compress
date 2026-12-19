@@ -130,7 +130,7 @@ func (e *extractor) entry(reader *tar.Reader, header *tar.Header) error {
 	case e.opts.verbosity > 1:
 		e.lines.print(header)
 	case e.opts.verbosity == 1:
-		fmt.Fprintln(e.stdout, header.Name)
+		fmt.Fprintln(e.stdout, quote(header.Name, e.opts.wide))
 	}
 
 	if name == "" {
