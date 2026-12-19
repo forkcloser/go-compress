@@ -300,16 +300,21 @@ func (e *extractor) absoluteName(archiveName string, isDir bool) (string, bool) 
 // origin is where a -P name starts, the root for an absolute one and -C's
 // directory for any other, and its elements from there: the first
 // --strip-components are dropped, ".." and "." counting as one each, and
-// the last result is false for a name that has no more.
+// the root with them: what they leave of an absolute name is a relative
+// one. The last result is false for a name that has no more.
 func (e *extractor) origin(archiveName string) (start string, elements []string, ok bool) {
-	native := filepath.FromSlash(archiveName)
-	volume := filepath.VolumeName(native)
+	// The components to strip are the archive's, counted the same on every
+	// system: "//host/share/f" has three, though Windows reads a volume in
+	// the first two.
+	if e.opts.stripComponents > 0 {
+		elements, ok = e.stripped(elementsOf(archiveName))
 
-	elements, ok = e.stripped(elementsOf(native[len(volume):]))
-	if !ok {
-		return "", nil, false
+		return e.base, elements, ok
 	}
 
+	native := filepath.FromSlash(archiveName)
+	volume := filepath.VolumeName(native)
+	elements = undotted(elementsOf(native[len(volume):]))
 	root := filepath.VolumeName(e.base)
 
 	// Before anything is looked for under the name.
