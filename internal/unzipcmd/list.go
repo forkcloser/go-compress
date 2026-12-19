@@ -53,7 +53,7 @@ func list(files []*zip.File, stdout io.Writer, quieter bool) int {
 // given a pattern or an exclude counts the files it tested in its summary,
 // whatever they matched, as Info-ZIP does. Asked to be quieter, a test
 // says what is wrong and no summary: the status is the same.
-func test(opts *options, name string, files []*zip.File, unmatched []string, left int, stdout io.Writer) int {
+func test(opts *options, name string, files []*zip.File, missed unmatched, left int, stdout io.Writer) int {
 	status := ExitOK
 	tested, unsupported := 0, 0
 	quiet := opts.quiet
@@ -89,7 +89,7 @@ func test(opts *options, name string, files []*zip.File, unmatched []string, lef
 		}
 	}
 
-	status = cautions(stdout, unmatched, status)
+	status = cautions(stdout, missed, status)
 
 	switch {
 	case status == ExitOK && left != ExitOK:
