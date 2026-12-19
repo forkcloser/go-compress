@@ -92,7 +92,9 @@
 // of one: those under a space, 127 and 255, which are out before the name's
 // parts are looked at. -^ keeps them. A file's name that ends with nothing
 // once they are out is not extracted, which is Info-ZIP's error for it and
-// status 2, after its directories are made. Where the backslash separates
+// status 2, after its directories are made. A part of a name that is empty
+// or "." before a slash is no directory: the entry is created, and named
+// on its line, without it. Where the backslash separates
 // the elements of a path the rule is that of Info-ZIP's build for Windows:
 // 127 and 255 stay, and -^ is no option.
 //
