@@ -597,6 +597,11 @@ func (e *extractor) hardlink(name string, header *tar.Header) error {
 		return fmt.Errorf("%w: %q", errLinkTarget, header.Linkname)
 	}
 
+	// To make room for a link that is there would be to remove its target.
+	if e.linked(target, name) {
+		return nil
+	}
+
 	if err := e.prepare(name); err != nil {
 		return err
 	}
@@ -606,6 +611,20 @@ func (e *extractor) hardlink(name string, header *tar.Header) error {
 	}
 
 	return nil
+}
+
+// linked is whether name is the file at target already: the entry names
+// its own target, or another name the file has, which may be the same name
+// in another case.
+func (e *extractor) linked(target, name string) bool {
+	want, err := e.root.Lstat(target)
+	if err != nil {
+		return false
+	}
+
+	have, err := e.root.Lstat(name)
+
+	return err == nil && os.SameFile(want, have)
 }
 
 // parents makes the directories an entry lies under that are not there, as
