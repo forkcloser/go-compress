@@ -88,6 +88,9 @@
 // method one there is no decompressor for, is skipped before anything in
 // its place is touched.
 //
+// A member's name ends at its first NUL byte, as it does to Info-ZIP, in
+// what is listed, tested, matched and created alike.
+//
 // An entry is created under its name without the bytes Info-ZIP leaves out
 // of one: those under a space, 127 and 255, which are out before the name's
 // parts are looked at. -^ keeps them. A file's name that ends with nothing
