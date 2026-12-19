@@ -1,0 +1,15 @@
+description: "Compression and archiving in pure Go: a streaming library (zstd, gzip, xz, lz4, bzip2) and tar, xz, gzip, zstd, zip and unzip commands that behave the same on Linux, macOS and Windows"
+topics:
+  - archive
+  - bzip2
+  - cli
+  - compression
+  - go
+  - golang
+  - gzip
+  - lz4
+  - pure-go
+  - tar
+  - xz
+  - zip
+  - zstd
