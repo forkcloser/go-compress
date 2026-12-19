@@ -27,6 +27,14 @@
 // Windows. That build has its own words and status 0 for a pattern that finds
 // no archive: this command looks for it and ends there as it does everywhere.
 //
+// A comment can hold the signature of an end record. Of the signatures in
+// the end of a file, the archive's end record is at the last one that
+// begins where the directory it describes ends and whose comment ends where
+// the file ends, as in a sound archive; without one, at the last whose
+// comment ends where the file ends; without one, at the last. Info-ZIP
+// reads the record at the last of all, out of the comment of an archive
+// that has one there, which is then empty to it, or another archive.
+//
 // An archive whose end record is not where the central directory it
 // describes ends is read all the same, after Info-ZIP's words for the
 // difference: a warning, and status 1, for bytes before the archive that

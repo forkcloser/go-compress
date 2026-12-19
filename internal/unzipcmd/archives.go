@@ -296,8 +296,9 @@ func try(name string, stdout, stderr io.Writer, quiet bool) (*archive, int) {
 
 // open is the archive in a file; the file is closed when it holds none. A
 // file with an end record holds one: when archive/zip refuses its
-// directory, the members are those of the headers that read, and none when
-// the directory is not where it is looked for. A directory archive/zip
+// directory, or reads another end record's, the members are those of the
+// headers that read, and none when the directory is not where it is looked
+// for. A directory archive/zip
 // reads can still hold another number of headers than its zip64 end record
 // counts, or end where no end record begins.
 func open(name string) (*archive, error) {
@@ -337,7 +338,7 @@ func open(name string) (*archive, error) {
 
 	switch {
 	case found.found.lost || found.found.before:
-	case err == nil:
+	case err == nil && !found.end.covers:
 		// archive/zip takes every count in sixteen bits, and looks at nothing
 		// after the last header.
 		after := found.found.at
