@@ -56,6 +56,58 @@ var (
 	errMethod   = errors.New("unsupported compression method")
 )
 
+// methodError is a method there is no decompressor for, in Info-ZIP's
+// words for one it has none for: by its name when it knows the method, by
+// its number otherwise.
+type methodError uint16
+
+func (m methodError) Error() string {
+	if name := methodName(uint16(m)); name != "" {
+		return "`" + name + "' method not supported"
+	}
+
+	return fmt.Sprintf("%v %d", errMethod, uint16(m))
+}
+
+func (methodError) Is(target error) bool {
+	return target == errMethod
+}
+
+// methodName is what Info-ZIP calls a method it knows, and nothing for any
+// other.
+//
+//nolint:mnd // the numbers are the methods' own, as a header gives them
+func methodName(method uint16) string {
+	switch method {
+	case 1:
+		return "shrink"
+	case 2, 3, 4, 5:
+		return "reduce"
+	case 6:
+		return "implode"
+	case 7:
+		return "tokenize"
+	case 9:
+		return "deflate64"
+	case 10:
+		return "DCL implode"
+	case 12:
+		return "bzip2"
+	case 14:
+		return "LZMA"
+	case 18:
+		return "IBM/Terse"
+	case 19:
+		return "IBM LZ77"
+	case 97:
+		return "WavPack"
+	case 98:
+		return "PPMd"
+	default:
+		return ""
+	}
+}
+
 // extractor writes an archive's entries under one directory, through an
 // os.Root so that no entry, however named, lands or links outside it.
 type extractor struct {
