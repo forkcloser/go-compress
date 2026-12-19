@@ -10,7 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/forkcloser/go-compress/internal/deflate64/deflate64test"
+	"github.com/forkcloser/go-compress/internal/inflate"
+	"github.com/forkcloser/go-compress/internal/inflate/inflatetest"
 	"github.com/forkcloser/go-compress/internal/unzipcmd"
 )
 
@@ -35,7 +36,7 @@ func enhanced(name, content string, stream []byte) raw {
 // than a whole code.
 func enhancedMembers() (members []raw, contents map[string]string) {
 	source := rand.New(rand.NewPCG(1, 2))
-	noise := make([]byte, deflate64test.Farthest)
+	noise := make([]byte, inflatetest.Farthest)
 
 	for at := range noise {
 		noise[at] = byte(source.UintN(256))
@@ -50,11 +51,13 @@ func enhancedMembers() (members []raw, contents map[string]string) {
 		"less":   "ababa",
 	}
 
-	tokens := func(name string) []deflate64test.Token {
-		return deflate64test.Tokens([]byte(contents[name]), deflate64test.Longest, deflate64test.Farthest)
+	tokens := func(name string) []inflatetest.Token {
+		return inflatetest.Tokens([]byte(contents[name]), inflatetest.Longest, inflatetest.Farthest)
 	}
 
-	var text, zeros, far, kept deflate64test.Stream
+	var text, zeros, far, kept inflatetest.Stream
+
+	text.Format, zeros.Format, far.Format = inflate.Deflate64, inflate.Deflate64, inflate.Deflate64
 
 	text.Fixed(tokens("text"), true)
 	zeros.Dynamic(tokens("zeros"), true)
@@ -76,8 +79,8 @@ func enhancedMembers() (members []raw, contents map[string]string) {
 	kept.Stored([]byte(contents["stored"][60000:]), true)
 
 	four := map[int]int{'a': 2, 'b': 2, 256: 2, 257: 2}
-	wide := deflate64test.Declared(288, 2, four, map[int]int{0: 1, 1: 1}).Symbols('a', 'b', 'a', 256)
-	less := deflate64test.Declared(258, 2, four, map[int]int{0: 2, 1: 12}).Symbols('a', 'b', 257).Back(1).Symbols(256)
+	wide := inflatetest.Declared(288, 2, four, map[int]int{0: 1, 1: 1}).Symbols('a', 'b', 'a', 256)
+	less := inflatetest.Declared(258, 2, four, map[int]int{0: 2, 1: 12}).Symbols('a', 'b', 257).Back(1).Symbols(256)
 
 	for name, stream := range map[string][]byte{
 		"text": text.Bytes(), "zeros": zeros.Bytes(), "far": far.Bytes(), "stored": kept.Bytes(),
@@ -176,17 +179,17 @@ func TestContractADeflate64MemberAsInfoZIP(t *testing.T) {
 func unreadable64() map[string]raw {
 	text := unpacked(12000)
 
-	var whole deflate64test.Stream
+	whole := inflatetest.Stream{Format: inflate.Deflate64}
 
-	whole.Dynamic(deflate64test.Tokens([]byte(text), deflate64test.Longest, deflate64test.Farthest), true)
+	whole.Dynamic(inflatetest.Tokens([]byte(text), inflatetest.Longest, inflatetest.Farthest), true)
 
-	var past deflate64test.Stream
+	var past inflatetest.Stream
 
 	past.Begin(1, true)
 	past.Code(0xc6, 8)
 
 	four := map[int]int{'a': 2, 'b': 2, 256: 2, 257: 2}
-	stray := deflate64test.Declared(258, 2, four, map[int]int{1: 2}).Symbols('a', 'b', 257).Bits(3, 2).Symbols(256)
+	stray := inflatetest.Declared(258, 2, four, map[int]int{1: 2}).Symbols('a', 'b', 257).Bits(3, 2).Symbols(256)
 
 	return map[string]raw{
 		"a code past the last":  enhanced("g", text, past.Bytes()),
@@ -272,9 +275,9 @@ func TestContractADeflate64MemberNamedByItsLocalHeaderAlone(t *testing.T) {
 
 	content := strings.Repeat("a", 1000)
 
-	var stream deflate64test.Stream
+	stream := inflatetest.Stream{Format: inflate.Deflate64}
 
-	stream.Fixed(deflate64test.Tokens([]byte(content), deflate64test.Longest, deflate64test.Farthest), true)
+	stream.Fixed(inflatetest.Tokens([]byte(content), inflatetest.Longest, inflatetest.Farthest), true)
 
 	archive := buildRaw(t, filepath.Join(t.TempDir(), "a.zip"), enhanced("m", content, stream.Bytes()))
 
