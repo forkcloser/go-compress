@@ -108,12 +108,14 @@ func work(opts *options, name string, found *archive, stdout, stderr io.Writer) 
 		return found.status
 	}
 
-	return max(found.status, members(opts, name, found.File, found.fault, stdout, stderr))
+	return max(found.status, members(opts, name, found, stdout, stderr))
 }
 
 // members is what was asked of an archive's members: those of the headers
 // that read, when the directory stopped before its end.
-func members(opts *options, name string, all []*zip.File, stopped fault, stdout, stderr io.Writer) int {
+func members(opts *options, name string, found *archive, stdout, stderr io.Writer) int {
+	all, stopped := found.File, found.fault
+
 	// An archive without a member is Info-ZIP's warning and nothing more,
 	// whatever was asked of it; under -t on standard output, with the rest
 	// of what -t says.
@@ -141,10 +143,10 @@ func members(opts *options, name string, all []*zip.File, stopped fault, stdout,
 	// it is the test or the pipe that runs.
 	switch {
 	case opts.test:
-		return test(opts, name, files, stopped, missed, left, stdout)
+		return test(opts, name, files, found, missed, left, stdout)
 	case opts.pipe:
 		return stopped.noted(stderr, report, cautions(stderr, missed,
-			worse(worse(pipe(files, stopped, stdout, stderr), left), stopped.status)))
+			worse(worse(pipe(files, found, stdout, stderr), left), stopped.status)))
 	case opts.list && stopped.status != ExitOK:
 		// A listing ends where its directory does: no totals, and the
 		// status of what stopped it, whatever the patterns left.
@@ -159,7 +161,7 @@ func members(opts *options, name string, all []*zip.File, stopped fault, stdout,
 		return stopped.noted(stderr, "", left)
 	default:
 		return stopped.noted(stderr, report, cautions(stderr, missed,
-			worse(worse(extract(opts, files, stopped, stdout, stderr), left), stopped.status)))
+			worse(worse(extract(opts, files, found, stdout, stderr), left), stopped.status)))
 	}
 }
 
@@ -251,7 +253,7 @@ func excluded(patterns []string, name string) int {
 }
 
 // extract writes the selected entries under the directory, creating it.
-func extract(opts *options, files []*zip.File, stopped fault, stdout, stderr io.Writer) int {
+func extract(opts *options, files []*zip.File, found *archive, stdout, stderr io.Writer) int {
 	dir := opts.exdir
 	if dir == "" {
 		dir = "."
@@ -275,7 +277,9 @@ func extract(opts *options, files []*zip.File, stopped fault, stdout, stderr io.
 
 	run := &extractor{opts: opts, root: root, stdout: stdout, stderr: stderr}
 
-	for file := range stopped.through(files, stderr) {
+	for file := range found.fault.through(files, stderr) {
+		run.status = worse(run.status, found.named(file, stderr))
+
 		run.entry(file)
 	}
 
