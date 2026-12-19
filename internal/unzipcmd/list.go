@@ -72,7 +72,7 @@ func test(
 	for file := range stopped.through(files, stdout) {
 		status = worse(status, found.named(file, stdout))
 
-		err := discard(file)
+		err := found.copyContent(io.Discard, file)
 		skip := skipped(stdout, file.Name, err, quiet)
 
 		switch {
@@ -80,6 +80,14 @@ func test(
 			unsupported++
 		case skip != ExitOK:
 			status = worse(status, skip)
+		case errors.Is(err, errUnknown):
+			status = worse(status, ExitWarning)
+
+			if !quiet {
+				fmt.Fprintf(stdout, "%11s: %-22s  ", "testing", file.Name)
+			}
+
+			fmt.Fprintf(stdout, "%s:  %v\n", file.Name, err)
 		case errors.Is(err, errCRC) && quiet:
 			status = worse(status, ExitError)
 
@@ -136,10 +144,6 @@ func plural(count int) string {
 	return "s"
 }
 
-func discard(file *zip.File) error {
-	return copyContent(io.Discard, file)
-}
-
 // pipe is -p: the files' content to standard output, nothing else; a
 // damaged entry is reported in the words extraction and -t use.
 func pipe(files []*zip.File, found *archive, stdout, stderr io.Writer) int {
@@ -148,8 +152,16 @@ func pipe(files []*zip.File, found *archive, stdout, stderr io.Writer) int {
 	for file := range found.fault.through(files, stderr) {
 		status = worse(status, found.named(file, stderr))
 
-		err := copyContent(stdout, file)
+		err := found.copyContent(stdout, file)
 		if err == nil {
+			continue
+		}
+
+		if errors.Is(err, errUnknown) {
+			fmt.Fprintf(stderr, "%s:  %v\n", file.Name, err)
+
+			status = worse(status, ExitWarning)
+
 			continue
 		}
 

@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"errors"
 	"fmt"
-	"hash/crc32"
 	"io"
 	"io/fs"
 	"os"
@@ -61,6 +60,7 @@ var (
 // os.Root so that no entry, however named, lands or links outside it.
 type extractor struct {
 	opts   *options
+	found  *archive
 	root   *os.Root
 	stdout io.Writer
 	stderr io.Writer
@@ -147,8 +147,8 @@ func processed(file *zip.File) string {
 // open is an entry's data, or nothing once the reason is reported. It comes
 // before anything is done in the entry's place: what cannot be read
 // replaces nothing.
-func (e *extractor) open(name string, file *zip.File) (io.ReadCloser, bool) {
-	data, err := content(file)
+func (e *extractor) open(name string, file *zip.File) (*stream, bool) {
+	data, err := e.found.content(file)
 	if err == nil {
 		return data, true
 	}
@@ -452,8 +452,6 @@ func (e *extractor) file(name string, file *zip.File, mode os.FileMode) {
 		return
 	}
 
-	defer func() { _ = data.Close() }() // read-only: a close error carries nothing
-
 	if !e.parents(name, file) || e.exists(name) {
 		return
 	}
@@ -470,6 +468,16 @@ func (e *extractor) file(name string, file *zip.File, mode os.FileMode) {
 	// An entry whose CRC is wrong has all its data: Info-ZIP leaves it,
 	// with its mode and its time like any other, and says what is wrong.
 	copied := copyData(out, data)
+
+	// Info-ZIP has made the file before it looks at the method: it stays.
+	if errors.Is(copied, errUnknown) {
+		_ = out.Close()
+
+		e.warnf("%s:  %v", e.display(name), copied)
+
+		return
+	}
+
 	if copied != nil && !errors.Is(copied, errCRC) {
 		_ = out.Close()
 		_ = e.root.Remove(name)
@@ -498,14 +506,16 @@ func (e *extractor) file(name string, file *zip.File, mode os.FileMode) {
 
 	switch {
 	case copied != nil:
-		e.damaged(name, file)
+		e.damaged(name, data.method, copied)
 	case !e.opts.quiet:
-		fmt.Fprintf(e.stdout, "%11s: %-22s  \n", verb(file), e.display(name))
+		fmt.Fprintf(e.stdout, "%11s: %-22s  \n", verb(data.method), e.display(name))
 	}
 }
 
-func verb(file *zip.File) string {
-	if file.Method == zip.Store {
+// verb is Info-ZIP's word for what it does to a member's data, by the
+// method its local header names.
+func verb(method uint16) string {
+	if method == zip.Store {
 		return "extracting"
 	}
 
@@ -515,44 +525,17 @@ func verb(file *zip.File) string {
 // damaged says that an entry's data is not what its CRC says, as Info-ZIP
 // does: after the line that names the entry, which it leaves open on
 // standard output, or after the entry's path when quiet.
-func (e *extractor) damaged(name string, file *zip.File) {
+func (e *extractor) damaged(name string, method uint16, mismatch error) {
 	e.status = worse(e.status, ExitError)
 
 	if e.opts.quiet {
-		fmt.Fprintf(e.stderr, damagedQuietly, e.display(name), mismatch(file))
+		fmt.Fprintf(e.stderr, damagedQuietly, e.display(name), mismatch)
 
 		return
 	}
 
-	fmt.Fprintf(e.stdout, "%11s: %-22s  ", verb(file), e.display(name))
-	fmt.Fprintf(e.stderr, " %v\n", mismatch(file))
-}
-
-// content opens an entry's data. An encrypted entry would open and inflate
-// as garbage, so it is refused here, as is a method with no decompressor. A
-// directory entry's data is data like any other's, as it is to Info-ZIP.
-func content(file *zip.File) (io.ReadCloser, error) {
-	if file.Flags&encryptedFlag != 0 {
-		return nil, errPassword
-	}
-
-	// archive/zip reads no data under a name that ends with a slash.
-	if strings.HasSuffix(file.Name, "/") {
-		plain := *file
-		plain.Name = strings.TrimRight(file.Name, "/")
-		file = &plain
-	}
-
-	data, err := file.Open()
-	if errors.Is(err, zip.ErrAlgorithm) {
-		return nil, fmt.Errorf("%w %d", errMethod, file.Method)
-	}
-
-	if err != nil {
-		return nil, fmt.Errorf("cannot open entry: %w", err)
-	}
-
-	return data, nil
+	fmt.Fprintf(e.stdout, "%11s: %-22s  ", verb(method), e.display(name))
+	fmt.Fprintf(e.stderr, " %v\n", mismatch)
 }
 
 // skipped writes Info-ZIP's line for an entry it skips, under the name the
@@ -582,57 +565,24 @@ var errCRC = errors.New("bad CRC")
 // named it: under -q, and under -p.
 const damagedQuietly = "%-22s  %v\n"
 
-// copyContent writes an entry's data; the archive's CRC is checked at its
-// end, and the error for one that is wrong carries the two values.
-func copyContent(out io.Writer, file *zip.File) error {
-	data, err := content(file)
+// copyContent writes a member's data; its CRC is checked at its end, and
+// the error for one that is wrong carries the two values.
+func (a *archive) copyContent(out io.Writer, member *zip.File) error {
+	data, err := a.content(member)
 	if err != nil {
 		return err
 	}
 
-	defer func() { _ = data.Close() }() // read-only: a close error carries nothing
-
-	if err := copyData(out, data); errors.Is(err, errCRC) {
-		return mismatch(file)
-	} else if err != nil {
-		return err
-	}
-
-	return nil
-}
-
-// mismatch is errCRC with the CRC the entry's data has and the one stored
-// for it, as Info-ZIP writes them. archive/zip keeps the first to itself,
-// so the entry is read once more for it: only an entry already known to be
-// damaged costs a second reading.
-func mismatch(file *zip.File) error {
-	data, err := content(file)
-	if err != nil {
-		return errCRC
-	}
-
-	defer func() { _ = data.Close() }() // read-only: a close error carries nothing
-
-	sum := crc32.NewIEEE()
-
-	// #nosec G110 -- nothing is kept of what is read
-	if _, err := io.Copy(sum, data); !errors.Is(err, zip.ErrChecksum) {
-		return errCRC
-	}
-
-	return fmt.Errorf("%w %08x  (should be %08x)", errCRC, sum.Sum32(), file.CRC32)
+	return copyData(out, data)
 }
 
 func copyData(out io.Writer, data io.Reader) error {
-	if _, err := io.Copy(out, data); err != nil { // #nosec G110 -- extracting the entry is the command
-		if errors.Is(err, zip.ErrChecksum) {
-			return errCRC
-		}
-
-		return fmt.Errorf("invalid compressed data to inflate: %w", err)
+	_, err := io.Copy(out, data) // #nosec G110 -- extracting the entry is the command
+	if err == nil || errors.Is(err, errCRC) || errors.Is(err, errUnknown) {
+		return err //nolint:wrapcheck // the member's own words, or none
 	}
 
-	return nil
+	return fmt.Errorf("invalid compressed data to inflate: %w", err)
 }
 
 func (e *extractor) symlink(name string, file *zip.File) {
@@ -642,8 +592,6 @@ func (e *extractor) symlink(name string, file *zip.File) {
 	}
 
 	target, err := io.ReadAll(io.LimitReader(data, linkTargetCap))
-	_ = data.Close()
-
 	if err != nil {
 		e.errorf("%s:  %v", e.display(name), err)
 
@@ -667,8 +615,8 @@ func (e *extractor) symlink(name string, file *zip.File) {
 	if !e.opts.quiet {
 		// A stored link is announced as one; any other by its method.
 		announced := "linking"
-		if file.Method != zip.Store {
-			announced = verb(file)
+		if data.method != zip.Store {
+			announced = verb(data.method)
 		}
 
 		fmt.Fprintf(e.stdout, "%11s: %-22s  -> %s \n", announced, e.display(name), target)
