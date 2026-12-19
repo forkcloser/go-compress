@@ -142,8 +142,14 @@ func oneField(place, width int) func([]byte) []byte {
 // an end record whose fields are whole, one field of the zip64 record, at
 // some place in it, one more than what the end record gives.
 func differing(place int) func([]byte) []byte {
-	return func(sound []byte) []byte {
-		changed := oneField(10, 0)(sound)
+	return then(oneField(10, 0), bumped(place))
+}
+
+// bumped is an archive that has a zip64 end record with one field of that
+// record, at some place in it, one more.
+func bumped(place int) func([]byte) []byte {
+	return func(wide []byte) []byte {
+		changed := bytes.Clone(wide)
 
 		changed[endOf(changed)-20-56+place]++
 
