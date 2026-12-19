@@ -12,8 +12,10 @@ import (
 // list is -l: Info-ZIP's short listing, each entry's time in the zone of
 // whoever lists it; one with the DOS fields alone has no other zone, and
 // reads as stored, a date no calendar has too. Asked to be quieter, it is
-// the entries' lines alone, without the heading and the totals.
-func list(files []*zip.File, stdout io.Writer, quieter bool) int {
+// the entries' lines alone, without the heading and the totals. A listing
+// that is not whole, its directory having stopped before its end, has no
+// totals either.
+func list(files []*zip.File, stdout io.Writer, quieter, whole bool) {
 	around := stdout
 	if quieter {
 		around = io.Discard
@@ -39,10 +41,10 @@ func list(files []*zip.File, stdout io.Writer, quieter bool) int {
 			shown.Month, shown.Day, shown.Year, shown.Hour, shown.Minute, file.Name)
 	}
 
-	fmt.Fprint(around, "---------                     -------\n")
-	fmt.Fprintf(around, "%9d                     %d file%s\n", total, len(files), plural(len(files)))
-
-	return ExitOK
+	if whole {
+		fmt.Fprint(around, "---------                     -------\n")
+		fmt.Fprintf(around, "%9d                     %d file%s\n", total, len(files), plural(len(files)))
+	}
 }
 
 // test is -t: every entry read through, its CRC checked at its end. An
@@ -53,7 +55,9 @@ func list(files []*zip.File, stdout io.Writer, quieter bool) int {
 // given a pattern or an exclude counts the files it tested in its summary,
 // whatever they matched, as Info-ZIP does. Asked to be quieter, a test
 // says what is wrong and no summary: the status is the same.
-func test(opts *options, name string, files []*zip.File, missed unmatched, left int, stdout io.Writer) int {
+func test(
+	opts *options, name string, files []*zip.File, stopped fault, missed unmatched, left int, stdout io.Writer,
+) int {
 	status := ExitOK
 	tested, unsupported := 0, 0
 	quiet := opts.quiet
@@ -63,7 +67,7 @@ func test(opts *options, name string, files []*zip.File, missed unmatched, left 
 		summary = io.Discard
 	}
 
-	for _, file := range files {
+	for file := range stopped.through(files, stdout) {
 		err := discard(file)
 		skip := skipped(stdout, file.Name, err, quiet)
 
@@ -89,7 +93,7 @@ func test(opts *options, name string, files []*zip.File, missed unmatched, left 
 		}
 	}
 
-	status = cautions(stdout, missed, status)
+	status = worse(cautions(stdout, missed, status), stopped.status)
 
 	switch {
 	case status == ExitOK && left != ExitOK:
@@ -130,10 +134,10 @@ func discard(file *zip.File) error {
 
 // pipe is -p: the files' content to standard output, nothing else; a
 // damaged entry is reported in the words extraction and -t use.
-func pipe(files []*zip.File, stdout, stderr io.Writer) int {
+func pipe(files []*zip.File, stopped fault, stdout, stderr io.Writer) int {
 	status := ExitOK
 
-	for _, file := range files {
+	for file := range stopped.through(files, stderr) {
 		if file.Mode().IsDir() {
 			continue
 		}
