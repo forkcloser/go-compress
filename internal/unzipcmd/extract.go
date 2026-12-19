@@ -157,13 +157,26 @@ type extractor struct {
 	links []linkEntry
 }
 
-// linkEntry is a link to make: its name, its target, and how many bytes
-// the file that stands for it is to hold, which is the target unless that
-// is too long to keep.
+// linkEntry is a link to make: its name, its target, and what the file
+// that stands for it is to hold: that many bytes, which begin with the
+// target, and with the NUL byte that ended it where one did.
 type linkEntry struct {
 	name   string
 	target string
+	begins string
 	length uint64
+}
+
+// linkTo is the link of that name whose data begins with those bytes: its
+// target ends at the first NUL byte, as a string does to Info-ZIP.
+func linkTo(name string, data []byte, length uint64) linkEntry {
+	link := linkEntry{name: name, target: string(data), begins: string(data), length: length}
+
+	if end := strings.IndexByte(link.begins, 0); end >= 0 {
+		link.target, link.begins = link.begins[:end], link.begins[:end+1]
+	}
+
+	return link
 }
 
 type dirEntry struct {
@@ -814,10 +827,11 @@ func (e *extractor) target(name string, data *stream, read *beginning, damage er
 
 		e.status = worse(e.status, ExitWarning)
 	} else {
-		e.links = append(e.links, linkEntry{name: name, target: string(read.kept), length: data.plain})
+		link := linkTo(name, read.kept, data.plain)
+		e.links = append(e.links, link)
 
 		if !quiet {
-			fmt.Fprintf(e.stdout, "-> %s ", read.kept)
+			fmt.Fprintf(e.stdout, "-> %s ", link.target)
 		}
 	}
 
@@ -854,9 +868,9 @@ func (e *extractor) held(link linkEntry) bool {
 		return false
 	}
 
-	data, err := io.ReadAll(io.LimitReader(file, int64(len(link.target))))
+	data, err := io.ReadAll(io.LimitReader(file, int64(len(link.begins))))
 
-	return err == nil && string(data) == link.target
+	return err == nil && string(data) == link.begins
 }
 
 // finishLinks makes the links, every entry being in place, and lists them

@@ -207,7 +207,9 @@
 // a link the archive brought: an entry named through one is an error. The
 // target is as many bytes of the link's data as its local header gives it,
 // as it is to Info-ZIP, and all that a stored link holds; a link of no
-// length is extracted as a file. Where the data is longer than that, the
+// length is extracted as a file. The target ends at its first NUL byte, as
+// a string does to Info-ZIP, and the link is to what comes before it, which
+// may be nothing. Where the data is longer than that length, the
 // link's line shows that much of it, and no link is made: the file is left
 // as it is, with Info-ZIP's "warning:  deferred symlink (name) failed:
 // invalid placeholder file" at the end. Where the data is shorter, as when
