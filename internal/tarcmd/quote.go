@@ -2,6 +2,7 @@ package tarcmd
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"unicode"
@@ -97,4 +98,58 @@ func utf8Locale() bool {
 	}
 
 	return runtime.GOOS == "windows"
+}
+
+// unquote is a name tar is given, read as GNU tar reads one: after a
+// backslash, the letter C gives a character, a "?" for DEL, or up to three
+// octal digits, are that character, a second backslash is one, and before
+// anything else the backslash stays.
+func unquote(name string) string {
+	if !strings.Contains(name, `\`) {
+		return name
+	}
+
+	out := make([]byte, 0, len(name))
+
+	for i := 0; i < len(name); i++ {
+		if name[i] != '\\' || i+1 == len(name) {
+			out = append(out, name[i])
+
+			continue
+		}
+
+		i++
+
+		switch letter := strings.IndexByte(letters, name[i]); {
+		case letter >= 0:
+			out = append(out, lettered[letter])
+		case name[i] == '?':
+			out = append(out, '\x7f')
+		case octal(name[i]):
+			var value byte
+
+			for end := i + 3; i < end && i < len(name) && octal(name[i]); i++ {
+				value = value<<3 + name[i] - '0'
+			}
+
+			out = append(out, value)
+			i--
+		default:
+			out = append(out, '\\', name[i])
+		}
+	}
+
+	return string(out)
+}
+
+func octal(digit byte) bool { return digit >= '0' && digit <= '7' }
+
+// operand is the name of a file --create is given: unquoted, but where a
+// backslash separates the elements of a path.
+func operand(name string) string {
+	if filepath.Separator == '\\' {
+		return name
+	}
+
+	return unquote(name)
 }

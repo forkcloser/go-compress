@@ -37,7 +37,7 @@ type creator struct {
 // addMember archives one command-line member, or every name in its -T list.
 func (c *creator) addMember(entry member) error {
 	if entry.list == "" {
-		return c.add(entry.dir, entry.name)
+		return c.add(entry.dir, operand(entry.name))
 	}
 
 	names, err := readList(entry.list, c.stdin)
@@ -46,7 +46,7 @@ func (c *creator) addMember(entry member) error {
 	}
 
 	for _, name := range names {
-		if err := c.add(entry.dir, name); err != nil {
+		if err := c.add(entry.dir, operand(name)); err != nil {
 			return err
 		}
 	}

@@ -47,6 +47,15 @@
 // C library knows; with none of the three set it is ASCII, as in the C
 // locale, and UTF-8 on Windows.
 //
+// A name tar is given, on the command line or in a -T file, is unquoted, as
+// GNU tar does by default: after a backslash, one of a, b, f, n, r, t and v,
+// a "?" (DEL) or one to three octal digits are the character they write, a
+// second backslash is one, and before anything else the backslash stays. So
+// what a listing prints for a member names it. A \0 makes a name no member
+// and no file has, where GNU tar ends the name at it. On Windows the name of
+// a file --create is given is not unquoted: a backslash there separates the
+// elements of a path.
+//
 // An archive is written plain, or in gzip, xz, zstd or lz4. bzip2 is read
 // and not written: on --create, -j, and under -a a name with a suffix GNU
 // tar gives to bzip2, compress, lzip, lzma or lzop, are usage errors,
