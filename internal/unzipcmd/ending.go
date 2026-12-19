@@ -5,6 +5,7 @@ package unzipcmd
 // that was read.
 
 import (
+	"archive/zip"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -38,23 +39,31 @@ const (
 // ending is the end record of an archive: where it is, the zip64 one when
 // there is one, where and how long it says the central directory is, and
 // how many headers it counts there: in sixteen bits, unless it is the zip64
-// one.
+// one. A zip64 end record is elsewhere when it was found before its
+// locator, and not where the locator says.
 type ending struct {
 	at, offset, size int64
 	count            uint64
-	zip64            bool
+	zip64, elsewhere bool
 }
 
-// readEnding is the end record of a file of that length, and whether there
-// is one: the last signature in the end of the file, when the comment its
+// What the end of a file lacks, which makes it no archive: an end record,
+// or the zip64 end record a locator leads to.
+var (
+	errNoEnd      = fmt.Errorf("%w: no end record", zip.ErrFormat)
+	errNoRecord64 = fmt.Errorf("%w: no zip64 end record", zip.ErrFormat)
+)
+
+// readEnding is the end record of a file of that length, or what the file
+// lacks: the last signature in the end of the file, when the comment its
 // record says it has fits in the file; then the zip64 record a locator
 // before it leads to.
-func readEnding(file io.ReaderAt, length int64) (ending, bool) {
+func readEnding(file io.ReaderAt, length int64) (ending, error) {
 	span := min(searched, length)
 	tail := make([]byte, span)
 
 	if _, err := file.ReadAt(tail, length-span); err != nil && !errors.Is(err, io.EOF) {
-		return ending{}, false
+		return ending{}, errNoEnd
 	}
 
 	index := len(tail) - endLength
@@ -63,7 +72,7 @@ func readEnding(file io.ReaderAt, length int64) (ending, bool) {
 	}
 
 	if index < 0 || index+endLength+int(binary.LittleEndian.Uint16(tail[index+20:])) > len(tail) {
-		return ending{}, false
+		return ending{}, errNoEnd
 	}
 
 	record := tail[index:]
@@ -78,72 +87,91 @@ func readEnding(file io.ReaderAt, length int64) (ending, bool) {
 }
 
 // wide is the ending the zip64 end record gives, when a locator of one disk
-// stands before the plain end record and leads to one. archive/zip reads
-// that record when a field of the plain one is all ones, and then takes all
-// it reads from it: without the record the file is no archive. When no
-// field is, the plain record is what is read, and the zip64 one, which
-// zip writes anyway for an archive it could not size beforehand, is where
-// the directory ends: Info-ZIP measures from it when it agrees with the
-// plain one. Without a locator the ending is as it was.
-func (e ending) wide(file io.ReaderAt, plain []byte) (ending, bool) {
-	needed := binary.LittleEndian.Uint16(plain[10:]) == math.MaxUint16 || e.size == math.MaxUint32 ||
-		e.offset == math.MaxUint32
-
+// stands before the plain end record: the record is then where the locator
+// says or, when it is not, right before the locator, where it stands in an
+// archive that follows other bytes, which is Info-ZIP's guess; a locator
+// that leads past itself, or to no record at either place, leaves the file
+// without one, whatever the plain record says. archive/zip reads the record
+// when a field of the plain one is all ones, and then takes all it reads
+// from it. When no field is, the plain record is what is read, and the
+// zip64 one, which zip writes anyway for an archive it could not size
+// beforehand, is where the directory ends: Info-ZIP measures from it when
+// it agrees with the plain one. Without a locator the ending is as it was.
+func (e ending) wide(file io.ReaderAt, plain []byte) (ending, error) {
 	if e.at < locatorLength {
-		return e, true
+		return e, nil
 	}
 
+	before := e.at - locatorLength
 	locator := make([]byte, locatorLength)
-	if _, err := file.ReadAt(locator, e.at-locatorLength); err != nil {
-		return ending{}, false
+
+	if _, err := file.ReadAt(locator, before); err != nil {
+		return ending{}, errNoEnd
 	}
 
 	if string(locator[:4]) != locatorSignature || binary.LittleEndian.Uint32(locator[4:]) != 0 ||
 		binary.LittleEndian.Uint32(locator[16:]) != 1 {
-		return e, true
+		return e, nil
 	}
 
-	where := binary.LittleEndian.Uint64(locator[8:])
-	if where > math.MaxInt64 {
-		return e, !needed
+	said := binary.LittleEndian.Uint64(locator[8:])
+	if said > math.MaxInt64 {
+		return ending{}, errNoRecord64
 	}
 
-	place := int64(where)
-
-	record, found := record64(file, place)
+	record, place, found := record64(file, int64(said), before)
 	if !found {
-		return e, !needed
+		return ending{}, errNoRecord64
 	}
 
-	if !needed {
+	e.elsewhere = place != int64(said)
+
+	if binary.LittleEndian.Uint16(plain[10:]) != math.MaxUint16 && e.size != math.MaxUint32 &&
+		e.offset != math.MaxUint32 {
 		if agrees(plain, record) {
 			e.at, e.zip64 = place, true
 		}
 
-		return e, true
+		return e, nil
 	}
 
 	size, offset := binary.LittleEndian.Uint64(record[40:]), binary.LittleEndian.Uint64(record[48:])
 	if size > math.MaxInt64 || offset > math.MaxInt64 {
-		return ending{}, false
+		return ending{}, errNoEnd
 	}
 
 	return ending{
 		at: place, size: int64(size), offset: int64(offset),
-		count: binary.LittleEndian.Uint64(record[32:]), zip64: true,
-	}, true
+		count: binary.LittleEndian.Uint64(record[32:]), zip64: true, elsewhere: e.elsewhere,
+	}, nil
 }
 
-// record64 is the zip64 end record at a place in the file, when one is
-// there, whole.
-func record64(file io.ReaderAt, place int64) ([]byte, bool) {
-	record := make([]byte, end64Length)
-
-	if _, err := file.ReadAt(record, place); err != nil {
-		return nil, false
+// record64 is the zip64 end record a locator leads to, and its place: where
+// the locator says, which is not past the locator, when the record's
+// signature is there; right before the locator otherwise. A place that does
+// not read, and the signature at neither, are no record.
+func record64(file io.ReaderAt, said, locator int64) ([]byte, int64, bool) {
+	if said > locator {
+		return nil, 0, false
 	}
 
-	return record, string(record[:4]) == end64Signature
+	record := make([]byte, end64Length)
+
+	for _, place := range []int64{said, locator - end64Length} {
+		if place < 0 {
+			break
+		}
+
+		if _, err := file.ReadAt(record, place); err != nil {
+			break
+		}
+
+		if string(record[:4]) == end64Signature {
+			return record, place, true
+		}
+	}
+
+	return nil, 0, false
 }
 
 // agrees reports whether a zip64 end record gives what a plain end record
