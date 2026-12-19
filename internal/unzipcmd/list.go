@@ -14,8 +14,10 @@ import (
 // reads as stored, a date no calendar has too. Asked to be quieter, it is
 // the entries' lines alone, without the heading and the totals. A listing
 // that is not whole, its directory having stopped before its end, has no
-// totals either.
-func list(files []*zip.File, stdout io.Writer, quieter, whole bool) {
+// totals either. Info-ZIP reads every header of the directory on the way,
+// and says of one that its zip64 field is too short before its member's
+// line, a warning, whether the member is listed or not: that status.
+func (a *archive) list(files []*zip.File, stdout, stderr io.Writer, quieter, whole bool) int {
 	around := stdout
 	if quieter {
 		around = io.Discard
@@ -25,7 +27,16 @@ func list(files []*zip.File, stdout io.Writer, quieter, whole bool) {
 
 	var total uint64
 
-	for _, file := range files {
+	status := ExitOK
+
+	for headers := (&reading{headers: a.File, asked: files, short: a.short}); !headers.done(); {
+		file, earned := headers.next(stderr)
+		status = worse(status, earned)
+
+		if file == nil {
+			continue
+		}
+
 		shown := ziptime.Stored(&file.FileHeader)
 
 		if universal, ok := ziptime.Universal(&file.FileHeader); ok {
@@ -45,6 +56,8 @@ func list(files []*zip.File, stdout io.Writer, quieter, whole bool) {
 		fmt.Fprint(around, "---------                     -------\n")
 		fmt.Fprintf(around, "%9d                     %d file%s\n", total, len(files), plural(len(files)))
 	}
+
+	return status
 }
 
 // test is -t: every entry read through, its CRC checked at its end. An
@@ -69,7 +82,7 @@ func test(
 		summary = io.Discard
 	}
 
-	for file := range found.read(stopped.through(files, stdout, found.aside), stdout, &status) {
+	for file := range found.read(found.through(files, stdout, &status), stdout, &status) {
 		err := found.copyContent(io.Discard, file)
 		skip := skipped(stdout, file.Name, err, quiet)
 
@@ -163,7 +176,7 @@ func plural(count int) string {
 func pipe(files []*zip.File, found *archive, stdout, stderr io.Writer) int {
 	status := ExitOK
 
-	for file := range found.read(found.fault.through(files, stderr, found.aside), stderr, &status) {
+	for file := range found.read(found.through(files, stderr, &status), stderr, &status) {
 		err := found.copyContent(stdout, file)
 		if err == nil {
 			continue

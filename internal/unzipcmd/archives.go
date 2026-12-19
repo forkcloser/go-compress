@@ -34,7 +34,8 @@ const (
 // not found; the file they are read from; its end record and where that
 // puts the directory; what stopped the reading of the directory before its
 // end; the status the end record and the directory's place earn before any
-// member is looked at; where the directory puts each member's local
+// member is looked at; which headers of the directory have a zip64 field
+// that is too short; where the directory puts each member's local
 // header and where the header was found, once one was asked for, with how
 // far every offset is moved now, and how far it was before that was
 // undone; and what inflates its members' data, one after the other, with
@@ -48,6 +49,7 @@ type archive struct {
 	fault  fault
 	status int
 	length int64
+	short  []int
 	places map[*zip.File]int64
 	heads  map[*zip.File]int64
 	worked int
@@ -353,6 +355,7 @@ func open(name string) (*archive, error) {
 	}
 
 	found.terminate()
+	found.number()
 
 	return found, nil
 }
