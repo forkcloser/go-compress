@@ -92,6 +92,15 @@ func test(
 			status = worse(status, ExitError)
 
 			fmt.Fprintf(stdout, damagedQuietly, file.Name, err)
+		case errors.Is(err, errInflate) && quiet:
+			status = worse(status, ExitError)
+
+			fmt.Fprintf(stdout, uninflatedQuietly, err, file.Name)
+		case errors.Is(err, errInflate):
+			status = worse(status, ExitError)
+
+			fmt.Fprintf(stdout, "%11s: %-22s  ", "testing", file.Name)
+			fmt.Fprintf(stdout, uninflated, err)
 		case err != nil:
 			status = worse(status, ExitError)
 
@@ -107,6 +116,13 @@ func test(
 
 	status = stopped.noted(stdout, report, worse(cautions(stdout, missed, status), stopped.status))
 
+	return summed(summary, opts, name, status, left, tested, unsupported)
+}
+
+// summed is the summary a test closes on, and the status it ends with:
+// status is what the entries and the archive earned, left what the patterns
+// and excludes did when they left nothing to test.
+func summed(summary io.Writer, opts *options, name string, status, left, tested, unsupported int) int {
 	switch {
 	case status == ExitOK && left != ExitOK:
 		fmt.Fprintf(summary, "Caution:  zero files tested in %s.\n", name)
@@ -172,9 +188,12 @@ func pipe(files []*zip.File, found *archive, stdout, stderr io.Writer) int {
 			continue
 		}
 
-		if errors.Is(err, errCRC) {
+		switch {
+		case errors.Is(err, errCRC):
 			fmt.Fprintf(stderr, damagedQuietly, file.Name, err)
-		} else {
+		case errors.Is(err, errInflate):
+			fmt.Fprintf(stderr, uninflatedQuietly, err, file.Name)
+		default:
 			fmt.Fprintf(stderr, "%s:  %v\n", file.Name, err)
 		}
 
