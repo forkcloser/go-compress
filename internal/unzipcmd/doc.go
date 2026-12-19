@@ -96,8 +96,11 @@
 // version, and a later version than 4.2: "need VMS compat. v4.3 (can do
 // v4.2)". The version is looked at before the method, and the local
 // header's is not looked at. Before it extracts a member that needs VMS and
-// no later version, or writes it under -p, Info-ZIP asks, unless it is told
-// to replace files; this command asks nothing and extracts it.
+// no later version, or writes it under -p, Info-ZIP asks, "stored in VMS
+// format.  Extract anyway? (y/n)", unless it is told to replace files, by
+// -o without -n. This command writes the question, however quiet, and
+// takes no answer: the member is set aside, as Info-ZIP sets it aside when
+// nothing answers, and counted with those skipped, status 81.
 //
 // A member skipped for its version or its method is set aside where
 // Info-ZIP sets it aside, as it reads the headers of the central directory

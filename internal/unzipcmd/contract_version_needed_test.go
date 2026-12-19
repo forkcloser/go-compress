@@ -17,13 +17,11 @@ import (
 // second says it needs a version of the format to extract: in its central
 // header and in its local one, each two bytes, ten times the version and
 // the system needed. said is Info-ZIP's reason to skip that member, and
-// nothing for one it works on. asks is a member Info-ZIP asks about before
-// it writes it, unless it is told to replace files.
+// nothing for one it works on.
 type needed struct {
 	central, local uint16
 	second         placed
 	said           string
-	asks           bool
 }
 
 // vms is the system byte of a version needed, for VMS.
@@ -36,9 +34,6 @@ func versionsNeeded() map[string]needed {
 	}
 	later := func(member placed) needed {
 		return needed{central: 63, local: 63, second: member, said: "need PK compat. v6.3 (can do v4.5)"}
-	}
-	asked := func(version uint16) needed {
-		return needed{central: version, local: version, asks: true}
 	}
 
 	return map[string]needed{
@@ -60,8 +55,8 @@ func versionsNeeded() map[string]needed {
 		"4.6 and system 3":   both(46|3<<8, "need PK compat. v4.6 (can do v4.5)"),
 		"4.6 and system 255": both(46|255<<8, "need PK compat. v4.6 (can do v4.5)"),
 
-		"2.0 and VMS": asked(20 | vms),
-		"4.2 and VMS": asked(42 | vms),
+		"2.0 and VMS": both(20|vms, ""),
+		"4.2 and VMS": both(42|vms, ""),
 		"4.3 and VMS": both(43|vms, "need VMS compat. v4.3 (can do v4.2)"),
 		"4.5 and VMS": both(45|vms, "need VMS compat. v4.5 (can do v4.2)"),
 		"6.3 and VMS": both(63|vms, "need VMS compat. v6.3 (can do v4.2)"),
@@ -235,17 +230,12 @@ func TestContractAMemberThatNeedsALaterVersionBeforeADirectoryStops(t *testing.T
 // TestContractAMemberThatNeedsALaterVersionAsInfoZIP: Info-ZIP tests each
 // of those archives with the same status and the same lines, writes the
 // same under -p, and extracts the same files with the same status and the
-// same lines. A member that needs VMS and no later version is left out
-// under -p: Info-ZIP asks whether to write it.
+// same lines.
 func TestContractAMemberThatNeedsALaterVersionAsInfoZIP(t *testing.T) {
 	t.Parallel()
 
 	for name, tc := range versionsNeeded() {
 		for _, option := range []string{"-t", "-tq", "-tqq", "-p", "-o", "-oq"} {
-			if tc.asks && option == "-p" {
-				continue
-			}
-
 			t.Run(name+" "+option, func(t *testing.T) {
 				t.Parallel()
 
