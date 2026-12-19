@@ -12,7 +12,8 @@ import (
 // list is -l: Info-ZIP's short listing, each entry's time in the zone of
 // whoever lists it; one with the DOS fields alone has no other zone, and
 // reads as stored, a date no calendar has too. After an entry's line comes
-// its comment, displayed as the archive's is and never paused, unless -q.
+// its comment, displayed as the archive's is and never paused, unless -q:
+// what the file has of it, for the header the file ends in the comment of.
 // Asked to be quieter, it is
 // the entries' lines alone, without the heading and the totals. A listing
 // that is not whole, its directory having stopped before its end, has no
@@ -54,7 +55,8 @@ func (a *archive) list(opts *options, files []*zip.File, stdout, stderr io.Write
 			shown.Month, shown.Day, shown.Year, shown.Hour, shown.Minute, file.Name)
 
 		if !opts.quiet {
-			remark{text: []byte(file.Comment)}.display(stdout, stderr, false)
+			cut := a.fault.comment && file == a.File[len(a.File)-1]
+			remark{text: []byte(file.Comment), cut: cut}.display(stdout, stderr, false)
 		}
 	}
 

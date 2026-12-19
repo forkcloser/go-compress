@@ -272,7 +272,7 @@ func try(opts *options, name string, stdout, stderr io.Writer) (*archive, int) {
 	if !quiet {
 		fmt.Fprintf(stdout, "Archive:  %s\n", name)
 
-		displayed = comment.display(stdout, stderr, !opts.list && !opts.test)
+		displayed = comment.archived(stdout, stderr, !opts.list && !opts.test)
 	}
 
 	if err != nil {
