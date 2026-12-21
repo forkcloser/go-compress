@@ -27,7 +27,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/forkcloser/go-xos"
+	"go.farcloser.world/xos"
 )
 
 // ours is what every command of this module prints in its version banner,

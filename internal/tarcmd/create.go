@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/forkcloser/go-xos"
+	"go.farcloser.world/xos"
 
 	"github.com/forkcloser/go-compress/internal/strerror"
 )
