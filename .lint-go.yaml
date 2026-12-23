@@ -46,7 +46,7 @@ golangci:
               - github.com/forkcloser/go-xz/v2
               - github.com/pierrec/lz4/v4
               # The commands' file opens, with the share mode os lacks on Windows.
-              - github.com/forkcloser/go-xos
+              - go.farcloser.world/xos
               # Whether a command's standard output is a terminal.
               - golang.org/x/term
               # A symbolic link's own time, which os and syscall do not set.
@@ -57,6 +57,6 @@ golangci:
           # file through xos, whose handles let another process rename or
           # remove the file on Windows (os.OpenRoot's do too, and stay).
           - pattern: '^os\.(Open|OpenFile|Create|CreateTemp|ReadFile|WriteFile|ReadDir|Rename)$'
-            msg: "open files through github.com/forkcloser/go-xos; the library opens none"
+            msg: "open files through go.farcloser.world/xos; the library opens none"
           - pattern: '^filepath\.WalkDir$'
             msg: "walk with xos.ReadDir; WalkDir's directory handles lack the share mode"

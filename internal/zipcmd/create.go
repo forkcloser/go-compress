@@ -15,8 +15,7 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/flate"
-
-	"github.com/forkcloser/go-xos"
+	"go.farcloser.world/xos"
 
 	"github.com/forkcloser/go-compress/internal/strerror"
 	"github.com/forkcloser/go-compress/internal/ziptime"

@@ -15,9 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go.farcloser.world/xos"
 	"golang.org/x/term"
-
-	"github.com/forkcloser/go-xos"
 
 	"github.com/forkcloser/go-compress/internal/longopt"
 	"github.com/forkcloser/go-compress/internal/strerror"
