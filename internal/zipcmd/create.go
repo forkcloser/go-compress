@@ -97,7 +97,7 @@ func (c *creator) run() int {
 	} else {
 		c.lines = c.stdout
 		target = archiveName(c.opts.archive)
-		c.self, _ = xos.Stat(target)
+		c.self, _ = os.Stat(target)
 	}
 
 	entries, err := c.collect()
@@ -228,7 +228,7 @@ func (c *creator) collect() ([]entry, error) {
 	var entries []entry
 
 	for _, input := range c.opts.inputs {
-		info, err := xos.Stat(input)
+		info, err := os.Stat(input)
 		if err != nil {
 			c.warnf("name not matched: %s", input)
 
@@ -283,7 +283,7 @@ func spelling(fsPath string) string {
 // directory it is under.
 func (c *creator) directory(entries []entry, dir string) []entry {
 	if !c.opts.recurse {
-		info, err := xos.Stat(dir)
+		info, err := os.Stat(dir)
 		if err != nil {
 			c.warnf("name not matched: %s", dir)
 
@@ -309,7 +309,7 @@ func (c *creator) directory(entries []entry, dir string) []entry {
 
 		// Stat, not the entry's Lstat: a link is stored as its target, the
 		// mode and content both.
-		info, err := xos.Stat(fsPath)
+		info, err := os.Stat(fsPath)
 		if err != nil {
 			c.warnf("name not matched: %s", fsPath)
 
@@ -347,7 +347,7 @@ func walk(dir string, above []fs.FileInfo, visit func(fsPath string, err error))
 		return
 	}
 
-	if self, statErr := xos.Stat(dir); statErr == nil {
+	if self, statErr := os.Stat(dir); statErr == nil {
 		above = append(slices.Clip(above), self)
 	}
 
@@ -396,7 +396,7 @@ func linkedDirectory(entry fs.DirEntry, fsPath string) fs.FileInfo {
 		return nil
 	}
 
-	info, err := xos.Stat(fsPath)
+	info, err := os.Stat(fsPath)
 	if err != nil || !info.IsDir() {
 		return nil
 	}
