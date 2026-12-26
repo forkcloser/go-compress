@@ -18,7 +18,8 @@
 // Info-ZIP's do.
 // Anything else is a usage error, and so is a -d without its directory:
 // the last word, or before the archive's name a -d whose next word begins
-// with "-". So is a second -d before the archive's name. Without -o or -n,
+// with "-", or a -d whose directory is the empty word. So is a second -d
+// before the archive's name. Without -o or -n,
 // a file that exists is
 // left alone and reported, where Info-ZIP would ask; with both, -n is the
 // one and -o is ignored, with Info-ZIP's caution, as is a -d given with -l,
