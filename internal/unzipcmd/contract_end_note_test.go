@@ -218,7 +218,9 @@ func TestContractDirectoryNoEndRecordFollowsAndMembersNamed(t *testing.T) {
 
 // TestContractDirectoryThatEndsInTheLastBytes: a directory whose last
 // header runs over the end record to two bytes before the end of the file
-// is followed by no end record, where no four bytes are left to read.
+// is followed by no end record, where no four bytes are left to read. Its
+// name runs over the bytes that follow it, which its local header's does
+// not, and that is said first.
 func TestContractDirectoryThatEndsInTheLastBytes(t *testing.T) {
 	t.Parallel()
 
@@ -240,8 +242,10 @@ func TestContractDirectoryThatEndsInTheLastBytes(t *testing.T) {
 		t.Errorf("unzip -l: exit %d\nstderr %q", status, stderr)
 	}
 
+	said := misnamed("b.txtUT\x05", "b.txt") + endNote + pleaseCheck
+
 	status, stdout, stderr := run(t, "-p", archive)
-	if status != unzipcmd.ExitWarning || stdout != "alpha\nbravo\n" || stderr != endNote+pleaseCheck {
+	if status != unzipcmd.ExitWarning || stdout != "alpha\nbravo\n" || stderr != said {
 		t.Errorf("unzip -p: exit %d\nstdout %q\nstderr %q", status, stdout, stderr)
 	}
 }
