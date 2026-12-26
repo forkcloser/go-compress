@@ -49,6 +49,14 @@
 // covers it, and reads no key: it goes on, as Info-ZIP does when nothing
 // is there to read.
 //
+// An archive is read too when its file ends before the comment its end
+// record says it has, which archive/zip refuses. What the file has of the
+// comment is displayed, with no line feed added, then Info-ZIP's words on
+// standard error, after an empty line: "caution:  zipfile comment
+// truncated"; and the status is 1 when nothing worse happens. Under -q or
+// -p, where no comment is displayed, nothing is said and the status is not
+// raised: Info-ZIP finds the comment short as it displays it.
+//
 // An archive whose end record is not where the central directory it
 // describes ends is read all the same, after Info-ZIP's words for the
 // difference: a warning, and status 1, for bytes before the archive that
