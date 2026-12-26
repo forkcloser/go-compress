@@ -34,6 +34,7 @@ const (
 type options struct {
 	quiet     bool
 	quieter   bool // -q more than once
+	quietest  bool // -q more than twice
 	overwrite bool
 	never     bool
 	list      bool
@@ -143,6 +144,7 @@ func (o *options) cluster(letters string, following []string) (int, error) {
 	for i, letter := range letters {
 		switch letter {
 		case 'q':
+			o.quietest = o.quieter
 			o.quieter = o.quiet
 			o.quiet = true
 		case 'o':

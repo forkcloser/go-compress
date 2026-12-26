@@ -1,0 +1,326 @@
+package unzipcmd
+
+// The archives a run works on: what the archive's name stands for, how each
+// name is tried, and what is said of them all at the end.
+
+import (
+	"archive/zip"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/forkcloser/go-xos"
+)
+
+// noArchiveIn is what Info-ZIP says of a file it finds no archive in.
+const noArchiveIn = "  End-of-central-directory signature not found.  Either this file is not\n" +
+	"  a zipfile, or it constitutes one disk of a multi-part archive.  In the\n" +
+	"  latter case the central directory and zipfile comment will be found on\n" +
+	"  the last disk(s) of this archive.\n"
+
+// What a name tried is.
+const (
+	sound     = iota // an archive, opened and announced: the one with a reader
+	absent           // no file: nothing is said
+	directory        // a directory: nothing is said
+	unopened         // a file that cannot be opened, which is said
+	hollow           // a file that holds no archive, which is said
+)
+
+// tally is the names of a run by how each ended, as Info-ZIP's closing
+// lines count them.
+type tally struct {
+	won, warned, lost, missed, directories int
+}
+
+// add counts an archive that was worked on, by the status it ended with.
+func (t *tally) add(status int) {
+	switch status {
+	case ExitOK:
+		t.won++
+	case ExitWarning:
+		t.warned++
+	default:
+		t.lost++
+	}
+}
+
+// each is the run on every archive the name stands for, as Info-ZIP's
+// process_zipfiles goes: each name tried once, an empty line after an
+// archive that another name follows; a lone name that is no archive tried
+// again with ".zip" and with ".ZIP"; the highest status of them all; and
+// for a pattern the count of how they ended, but under -p or three -q.
+func each(opts *options, stdout, stderr io.Writer) int {
+	quiet := opts.quiet || opts.pipe
+	names := candidates(opts.archive)
+
+	var (
+		count  tally
+		status int
+		parted bool
+		empty  bool
+	)
+
+	for _, name := range names {
+		if parted && !quiet {
+			fmt.Fprintln(stdout)
+		}
+
+		reader, kind := try(name, stdout, stderr, quiet)
+		parted = reader != nil
+		empty = empty || kind == hollow
+
+		switch {
+		case reader != nil:
+			ended := work(opts, name, reader, stdout, stderr)
+			count.add(ended)
+			status = max(status, ended)
+		case kind == directory:
+			count.directories++
+		default:
+			count.missed++
+			status = max(status, ExitArchive)
+		}
+	}
+
+	if count.won+count.warned+count.lost == 0 && count.missed+count.directories == 1 {
+		count, status = again(opts, names[0], empty, stdout, stderr)
+	}
+
+	if wild(opts.archive) && !opts.pipe && !opts.quietest {
+		count.close(stderr, !opts.test || !opts.quieter)
+	}
+
+	return status
+}
+
+// again looks for a lone name that was no archive under that name with
+// ".zip" added, then with ".ZIP". When the last is no file one line closes,
+// but under three -q, which says whether a file was found that holds no
+// archive, and the status is 9; when it is a file, the status is what that
+// file earned, 2 when it holds no archive. Under -p the line is written,
+// where Info-ZIP ends 9 without a word.
+func again(opts *options, name string, empty bool, stdout, stderr io.Writer) (tally, int) {
+	quiet := opts.quiet || opts.pipe
+	tried := name + ".zip"
+
+	var count tally
+
+	reader, kind := try(tried, stdout, stderr, quiet)
+	if reader == nil {
+		if kind == directory {
+			count.directories++
+		}
+
+		empty = empty || kind == hollow
+		tried = name + ".ZIP"
+
+		reader, kind = try(tried, stdout, stderr, quiet)
+	}
+
+	switch {
+	case reader != nil:
+		ended := work(opts, tried, reader, stdout, stderr)
+		count.add(ended)
+
+		return count, ended
+	case kind == hollow:
+		count.lost++
+
+		return count, ExitError
+	case kind == unopened:
+		return count, ExitArchive
+	case kind == directory:
+		count.directories++
+	}
+
+	switch {
+	case opts.quietest:
+	case empty:
+		fmt.Fprintf(stderr, "unzip:  cannot find zipfile directory in one of %[1]s or\n"+
+			"        %[1]s.zip, and cannot find %[2]s, period.\n", opts.archive, tried)
+	default:
+		fmt.Fprintf(stderr, "unzip:  cannot find or open %[1]s, %[1]s.zip or %[2]s.\n", opts.archive, tried)
+	}
+
+	return count, ExitArchive
+}
+
+// close writes Info-ZIP's count of how the names a pattern stood for
+// ended, after an empty line when parted, unless one archive, sound, was
+// all of them.
+func (t *tally) close(out io.Writer, parted bool) {
+	plural := func(n int, one, many string) string {
+		if n == 1 {
+			return one
+		}
+
+		return many
+	}
+
+	if parted && (t.missed+t.lost+t.warned > 0 || t.won != 1) {
+		fmt.Fprintln(out)
+	}
+
+	if t.won > 1 || t.won == 1 && t.directories+t.missed+t.lost+t.warned > 0 {
+		fmt.Fprintf(out, "%d archive%s successfully processed.\n", t.won, plural(t.won, " was", "s were"))
+	}
+
+	if t.warned > 0 {
+		fmt.Fprintf(out, "%d archive%s had warnings but no fatal errors.\n", t.warned, plural(t.warned, "", "s"))
+	}
+
+	if t.lost > 0 {
+		fmt.Fprintf(out, "%d archive%s had fatal errors.\n", t.lost, plural(t.lost, "", "s"))
+	}
+
+	if t.missed > 0 {
+		fmt.Fprintf(out, "%d file%s had no zipfile directory.\n", t.missed, plural(t.missed, "", "s"))
+	}
+
+	switch {
+	case t.directories == 1:
+		fmt.Fprint(out, "1 \"zipfile\" was a directory.\n")
+	case t.directories > 1:
+		fmt.Fprintf(out, "%d \"zipfiles\" were directories.\n", t.directories)
+	}
+
+	if t.won+t.lost+t.warned == 0 {
+		fmt.Fprint(out, "No zipfiles found.\n")
+	}
+}
+
+// try opens the archive under one name, announced unless quiet. With none
+// opened it says what the name is: a name that is no file, or is a
+// directory, with nothing said; a file that cannot be opened, or that
+// holds no archive, with what is wrong with it.
+func try(name string, stdout, stderr io.Writer, quiet bool) (*zip.ReadCloser, int) {
+	info, err := os.Stat(name)
+	if err != nil {
+		return nil, absent
+	}
+
+	if info.IsDir() {
+		return nil, directory
+	}
+
+	reader, err := openReader(name)
+	if err != nil && !errors.Is(err, zip.ErrFormat) {
+		fmt.Fprintf(stderr, "error:  cannot open zipfile [ %s ]\n        %v\n", name, reason(err))
+
+		return nil, unopened
+	}
+
+	if !quiet {
+		fmt.Fprintf(stdout, "Archive:  %s\n", name)
+	}
+
+	if err != nil {
+		// Not announced, it is named with what is wrong with it, and never
+		// on the stream a pipe keeps for the members.
+		if quiet {
+			fmt.Fprintf(stderr, "[%s]\n", name)
+		}
+
+		fmt.Fprint(stderr, noArchiveIn)
+
+		return nil, hollow
+	}
+
+	return reader, sound
+}
+
+// wild reports whether Info-ZIP takes the archive's name for a pattern: it
+// holds a "*", a "?" or a "[" that no backslash stands before. Where the
+// backslash separates the elements of a path it stands before nothing.
+func wild(name string) bool {
+	for i := 0; i < len(name); i++ {
+		switch name[i] {
+		case '\\':
+			if filepath.Separator != '\\' {
+				i++
+			}
+		case '*', '?', '[':
+			return true
+		}
+	}
+
+	return false
+}
+
+// candidates is the names the archive's name stands for, as Info-ZIP's
+// do_wild gives them: the name itself when it is no pattern; otherwise the
+// entries of its directory that its last element stands for, in the order
+// the directory gives them, and the name itself when there is none or the
+// directory cannot be read. Only the last element is a pattern.
+func candidates(name string) []string {
+	if !wild(name) {
+		return []string{name}
+	}
+
+	separators := "/"
+	if filepath.Separator == '\\' {
+		separators = `/\:`
+	}
+
+	cut := strings.LastIndexAny(name, separators) + 1
+	within, pattern := name[:cut], name[cut:]
+
+	var found []string
+
+	for _, entry := range entries(within) {
+		if stands(pattern, entry) {
+			found = append(found, within+entry)
+		}
+	}
+
+	if len(found) == 0 {
+		return []string{name}
+	}
+
+	return found
+}
+
+// entries is the names in a directory, the one the command runs in for the
+// empty name, in the order the system gives them and unsorted: that is the
+// order Info-ZIP works in. A directory that cannot be read has none.
+func entries(dir string) []string {
+	if dir == "" {
+		dir = "."
+	}
+
+	file, err := xos.Open(dir)
+	if err != nil {
+		return nil
+	}
+
+	defer func() { _ = file.Close() }()
+
+	names, _ := file.Readdirnames(-1)
+
+	return names
+}
+
+// stands reports whether the pattern stands for a name of its directory,
+// as Info-ZIP's build for the system has it. A name that begins with "." is
+// found only by a pattern that does. Where the backslash separates, there
+// is no such rule, letters match in either case, and a name without a "."
+// is matched with one at its end, so that "*.*" finds it.
+func stands(pattern, name string) bool {
+	if filepath.Separator == '\\' {
+		if !strings.Contains(name, ".") {
+			name += "."
+		}
+
+		return match(strings.ToLower(pattern), strings.ToLower(name))
+	}
+
+	if strings.HasPrefix(name, ".") && !strings.HasPrefix(pattern, ".") {
+		return false
+	}
+
+	return match(pattern, name)
+}
