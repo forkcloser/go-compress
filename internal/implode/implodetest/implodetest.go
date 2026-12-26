@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/forkcloser/go-compress/internal/deflate64/deflate64test"
 	"github.com/forkcloser/go-compress/internal/implode"
+	"github.com/forkcloser/go-compress/internal/inflate/inflatetest"
 )
 
 const (
@@ -218,7 +218,7 @@ func Begun(flags uint16, literals, lengths, places []int) *Data {
 			continue
 		}
 
-		data.codes[which] = deflate64test.Codes(sizes)
+		data.codes[which] = inflatetest.Codes(sizes)
 		data.stream.Lengths(sizes)
 	}
 
@@ -280,8 +280,8 @@ func Implode(data []byte, flags uint16) []byte {
 		}
 	}
 
-	return Written(tokens, flags, deflate64test.Sizes(used[0], longest), deflate64test.Sizes(used[1], longest),
-		deflate64test.Sizes(used[2], longest))
+	return Written(tokens, flags, inflatetest.Sizes(used[0], longest), inflatetest.Sizes(used[1], longest),
+		inflatetest.Sizes(used[2], longest))
 }
 
 // Written is tokens as a member with those flags holds them, in codes of
