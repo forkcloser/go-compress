@@ -48,8 +48,8 @@ func list(files []*zip.File, stdout io.Writer, quieter, whole bool) {
 }
 
 // test is -t: every entry read through, its CRC checked at its end. An
-// entry skipped for its method is no error: it is counted apart from the
-// entries tested, and the status says so once nothing worse did. A pattern
+// entry set aside is no error: it is counted apart from the entries
+// tested, and the status says so once nothing worse did. A pattern
 // that matched nothing is an error here, in the summary's words; left is
 // the status when the patterns and excludes left nothing to test. A run
 // given a pattern or an exclude counts the files it tested in its summary,
