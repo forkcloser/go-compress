@@ -103,6 +103,22 @@
 // name, or of a member skipped for its method, whose local header Info-ZIP
 // does not read.
 //
+// A member whose local header does not read is not worked on, after
+// Info-ZIP's line for it, the only one for the member. Where the header is
+// not found the line is "file #N:  bad zipfile offset", with the member's
+// number among those worked on: "(local header sig)" and the place where no
+// signature is, status 2; "(EOF)" and a place past the end of the file, or
+// "(lseek)" and the block of 8192 bytes that place is in when the file ends
+// before the block, status 3. Where the file ends in the header it is
+// "file #N:  bad local header", "bad filename length (local)" or "bad extra
+// field length (local)" after a name, status 51, or 2 for an extra field
+// that is there in part. The run ends with the highest of those, where
+// Info-ZIP ends with that of the last such member. Where the file ends in
+// what it reads of a header, Info-ZIP goes on with the bytes it read
+// before, of another header and another name; here fewer than four bytes
+// are no signature, a header in part is a bad one, a name in part has a bad
+// length, and the name in a line is the member's own.
+//
 // A member's data is read as its local header says, as Info-ZIP reads it:
 // by that header's method, over as many bytes as its compressed size
 // counts, and against its CRC, whatever the central directory says of the
