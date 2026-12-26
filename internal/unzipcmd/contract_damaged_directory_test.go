@@ -256,6 +256,10 @@ func (d damaged) expected(t *testing.T, flag, sound, archive string) (stdout, st
 	switch {
 	case flag == "-l" && whole:
 		return named + strings.Join(lines, ""), said
+	case flag == "-l" && d.name == "swallowed":
+		// The comment of its last header is the end record, displayed up to
+		// the record's first NUL byte.
+		return named + strings.Join(lines[:2+d.members], "") + "PK\x05\x06\n", said
 	case flag == "-l":
 		return named + strings.Join(lines[:2+d.members], ""), said
 	case whole:
@@ -773,9 +777,8 @@ func TestContractDamagedDirectoryBeyondABlock(t *testing.T) {
 // standard error. Not compared: a header the file ends in when it is not
 // listed, where Info-ZIP names the member before it as the one with a bad
 // name; one whose name is said to be longer than a name may be, which
-// Info-ZIP reads on from; a listing of the header whose comment holds the
-// end record, which Info-ZIP prints; and the directory read at its offset
-// as written where Info-ZIP reads it elsewhere.
+// Info-ZIP reads on from; and the directory read at its offset as written
+// where Info-ZIP reads it elsewhere.
 func TestContractDamagedDirectoryAsInfoZIP(t *testing.T) {
 	t.Parallel()
 
@@ -807,7 +810,9 @@ func TestContractDamagedDirectoryAsInfoZIP(t *testing.T) {
 			case "cut":
 				runs[tc.name] = [][]string{{"-l", archive}, {"-ql", archive}}
 			case "swallowed":
-				runs[tc.name] = [][]string{{"-t", archive}, {"-qt", archive}, {"-p", archive}}
+				runs[tc.name] = [][]string{
+					{"-l", archive}, {"-ql", archive}, {"-t", archive}, {"-qt", archive}, {"-p", archive},
+				}
 			}
 		default:
 			runs[tc.name] = [][]string{

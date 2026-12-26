@@ -49,6 +49,12 @@
 // covers it, and reads no key: it goes on, as Info-ZIP does when nothing
 // is there to read.
 //
+// The comment of a member is displayed the same way under -l, after the
+// member's line, unless -q; a listing never pauses. Info-ZIP reads the
+// bytes of a comment of a member made on FAT, HPFS, or NTFS at version
+// 5.0 as an OEM code page, and displays them converted: this command
+// displays them as written.
+//
 // An archive is read too when its file ends before the comment its end
 // record says it has, which archive/zip refuses. What the file has of the
 // comment is displayed, with no line feed added, then Info-ZIP's words on
