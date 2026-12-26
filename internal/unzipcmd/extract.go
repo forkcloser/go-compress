@@ -529,10 +529,18 @@ func (e *extractor) damaged(name string, file *zip.File) {
 }
 
 // content opens an entry's data. An encrypted entry would open and inflate
-// as garbage, so it is refused here, as is a method with no decompressor.
+// as garbage, so it is refused here, as is a method with no decompressor. A
+// directory entry's data is data like any other's, as it is to Info-ZIP.
 func content(file *zip.File) (io.ReadCloser, error) {
 	if file.Flags&encryptedFlag != 0 {
 		return nil, errPassword
+	}
+
+	// archive/zip reads no data under a name that ends with a slash.
+	if strings.HasSuffix(file.Name, "/") {
+		plain := *file
+		plain.Name = strings.TrimRight(file.Name, "/")
+		file = &plain
 	}
 
 	data, err := file.Open()
