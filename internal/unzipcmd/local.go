@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/forkcloser/go-compress/internal/deflate64"
+	"github.com/forkcloser/go-compress/internal/shrink"
 )
 
 // A local header: its signature, and how long it is before its name; the
@@ -84,6 +85,20 @@ var errUnknown = errors.New("unknown compression method")
 // errInflate is Info-ZIP's words for deflated data that is no deflate
 // stream, or not a whole one.
 var errInflate = errors.New("invalid compressed data to inflate")
+
+// errUnshrink is the same of shrunk data, in Info-ZIP's words for that.
+var errUnshrink error = otherwise("invalid compressed data to unshrink")
+
+// otherwise is an errInflate in the words of another method.
+type otherwise string
+
+func (o otherwise) Error() string {
+	return string(o)
+}
+
+func (otherwise) Is(target error) bool {
+	return target == errInflate
+}
 
 // uninflated is Info-ZIP's line for such data after the line that names
 // its member, which it ends; uninflatedQuietly, the line where none named
@@ -434,12 +449,16 @@ func sized(member *zip.File, read localHeader, out io.Writer) int {
 	return ExitWarning
 }
 
-// enhanced is the method of Deflate64, which archive/zip has no name for.
-const enhanced uint16 = 9
+// The methods archive/zip has no name for: a member that is shrunk, and one
+// written by Deflate64.
+const (
+	shrunk   uint16 = 1
+	enhanced uint16 = 9
+)
 
 // supported is whether there is a decompressor for a method.
 func supported(method uint16) bool {
-	return method == zip.Store || method == zip.Deflate || method == enhanced
+	return method == zip.Store || method == shrunk || method == zip.Deflate || method == enhanced
 }
 
 // aside is why Info-ZIP sets a member aside by its central header alone,
@@ -480,7 +499,8 @@ type inflater interface {
 // and over the bytes that header gives, as Info-ZIP reads it, whatever the
 // central directory says of them. Its end is an error when the data is not
 // what the CRC says: errCRC with the two values, as Info-ZIP writes them.
-// Data that stops inflating is errInflate. Its plain length is the one that
+// Data that stops inflating is errInflate, and shrunk data that is none
+// errUnshrink. Its plain length is the one that
 // header gives it, which the data may not have, or what it holds when it is
 // stored.
 type stream struct {
@@ -501,6 +521,10 @@ func (s *stream) Read(buf []byte) (int, error) {
 
 	if errors.Is(err, io.EOF) && s.sum.Sum32() != s.want {
 		return held, fmt.Errorf("%w %08x  (should be %08x)", errCRC, s.sum.Sum32(), s.want)
+	}
+
+	if errors.Is(err, shrink.ErrCorrupt) {
+		return held, errUnshrink
 	}
 
 	// An error of the archive's own file is neither: it stays what it is.
@@ -542,6 +566,8 @@ func (a *archive) content(member *zip.File) (*stream, error) {
 	case zip.Store:
 		// As long as what it holds, whatever its header says it is.
 		data.data, data.plain = packed, read.packed
+	case shrunk:
+		data.data = shrink.NewReader(packed)
 	case zip.Deflate:
 		data.data = a.inflate(packed)
 	case enhanced:
