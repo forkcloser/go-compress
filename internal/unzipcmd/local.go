@@ -37,6 +37,22 @@ const mismatched = "%s:  mismatching \"local\" filename (%s),\n" +
 // one there is.
 var errUnknown = errors.New("unknown compression method")
 
+// errInflate is Info-ZIP's words for deflated data that is no deflate
+// stream, or not a whole one.
+var errInflate = errors.New("invalid compressed data to inflate")
+
+// uninflated is Info-ZIP's line for such data after the line that names
+// its member, which it ends; uninflatedQuietly, the line where none named
+// it: the words, then the name.
+const (
+	uninflated        = "\n  error:  %v\n"
+	uninflatedQuietly = "  error:  %v %s\n"
+)
+
+// window is how much of a member's data Info-ZIP holds before it writes
+// it.
+const window = 1 << 16
+
 // localHeader is what a member's local header says of it: its name, its method,
 // the CRC of its data, how many bytes of the archive hold that data, and
 // where they begin.
@@ -142,6 +158,7 @@ type inflater interface {
 // and over the bytes that header gives, as Info-ZIP reads it, whatever the
 // central directory says of them. Its end is an error when the data is not
 // what the CRC says: errCRC with the two values, as Info-ZIP writes them.
+// Data that stops inflating is errInflate.
 type stream struct {
 	data   io.Reader
 	method uint16
@@ -159,6 +176,12 @@ func (s *stream) Read(buf []byte) (int, error) {
 
 	if errors.Is(err, io.EOF) && s.sum.Sum32() != s.want {
 		return held, fmt.Errorf("%w %08x  (should be %08x)", errCRC, s.sum.Sum32(), s.want)
+	}
+
+	// An error of the archive's own file is neither: it stays what it is.
+	var corrupt flate.CorruptInputError
+	if errors.As(err, &corrupt) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return held, errInflate
 	}
 
 	return held, err //nolint:wrapcheck // an io.Reader gives the error of what it reads
