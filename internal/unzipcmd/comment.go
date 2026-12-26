@@ -19,14 +19,15 @@ const (
 	pause  = 0x13
 )
 
-// remark is the comment of an archive's end record: as much of it as the
-// file has, and whether the file ends before the comment does.
+// remark is the comment of an archive's end record, or of a member's
+// header: as much of it as the file has, and whether the file ends before
+// the comment does.
 type remark struct {
 	text []byte
 	cut  bool
 }
 
-// What Info-ZIP says of a comment the file ends in.
+// What Info-ZIP says of an archive's comment the file ends in.
 const commentCut = "\ncaution:  zipfile comment truncated\n"
 
 // showing is the display of a comment: where it is written, what of it is
@@ -70,10 +71,8 @@ func (s *showing) prompt(out io.Writer) {
 // run extracts, which pauses says, Info-ZIP stops at one, after the line
 // feed that follows it when one does, with a prompt on standard error that
 // it covers when a key is pressed: this command writes both and waits for
-// no key. After a comment that is cut short Info-ZIP adds no line feed: it
-// says that the comment is, on standard error, after an empty line, which
-// is a warning: the status is that one's.
-func (r remark) display(stdout, stderr io.Writer, pauses bool) int {
+// no key. After a comment that is cut short Info-ZIP adds no line feed.
+func (r remark) display(stdout, stderr io.Writer, pauses bool) {
 	comment, _, _ := bytes.Cut(r.text, []byte{0})
 	comment = bytes.ReplaceAll(comment, []byte{'\r'}, nil)
 
@@ -99,14 +98,22 @@ func (r remark) display(stdout, stderr io.Writer, pauses bool) int {
 
 	shown.flush()
 
-	switch {
-	case r.cut:
-		_, _ = io.WriteString(stderr, commentCut)
-
-		return ExitWarning
-	case !shown.start:
+	if !r.cut && !shown.start {
 		_, _ = io.WriteString(stdout, "\n")
 	}
+}
 
-	return ExitOK
+// archived displays the comment of an archive, and says of one that is cut
+// short that it is, on standard error, after an empty line, as Info-ZIP
+// does: a warning, and that status.
+func (r remark) archived(stdout, stderr io.Writer, pauses bool) int {
+	r.display(stdout, stderr, pauses)
+
+	if !r.cut {
+		return ExitOK
+	}
+
+	_, _ = io.WriteString(stderr, commentCut)
+
+	return ExitWarning
 }

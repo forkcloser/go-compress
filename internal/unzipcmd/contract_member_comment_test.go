@@ -157,3 +157,91 @@ func TestContractAMembersCommentAsInfoZIP(t *testing.T) {
 		}
 	}
 }
+
+// TestContractCommentsInADirectoryTheFileEndsIn: where the file ends in
+// the comment of a header, a listing displays what the file has of that
+// comment, the end record's signature after it, with no line feed added,
+// and the comments of the members before it whole; where the file ends in
+// a header before its comment, here 23 bytes into it, so that the 22 of
+// the end record after it leave its fixed part a byte short, the comments
+// of the members before it are whole, the last one too. The status is 51,
+// and Info-ZIP lists the same;
+// it tests the same where the file ends in the comment, and where it ends
+// before it names the member before as one with a bad name.
+func TestContractCommentsInADirectoryTheFileEndsIn(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	sound := build(t, filepath.Join(dir, "sound.zip"),
+		member{name: "m0.txt", data: "zero\n", store: true, comment: "one"},
+		member{name: "m1.txt", data: "one\n", store: true, comment: "two"},
+		member{name: "m2.txt", data: "two\n", store: true, comment: "three"})
+	lines := strings.SplitAfter(mustRun(t, "-qql", sound), "\n")
+
+	for name, tc := range map[string]struct {
+		change   func([]byte) []byte
+		listed   string
+		compared []string
+	}{
+		"in-its-comment": {
+			overrun(2, 5), lines[0] + "one\n" + lines[1] + "two\n" + lines[2] + "threePK\x05\x06",
+			[]string{"-l", "-ql", "-t"},
+		},
+		"before-it": {endedAt(23), lines[0] + "one\n" + lines[1] + "two\n", []string{"-l", "-ql"}},
+	} {
+		archive := filepath.Join(dir, name+".zip")
+		if err := os.WriteFile(archive, tc.change([]byte(readFile(t, sound))), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		want := "Archive:  " + archive + "\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n" +
+			tc.listed
+
+		status, stdout, stderr := run(t, "-l", archive)
+		if status != unzipcmd.ExitEnd || stdout != want || stderr != "" {
+			t.Errorf("%s: unzip -l: exit %d\nstdout %q\nstderr %q", name, status, stdout, stderr)
+		}
+
+		for _, flag := range tc.compared {
+			wantStatus, wantStdout, wantStderr := theirs(t, flag, archive)
+
+			status, stdout, stderr := run(t, flag, archive)
+			if status != wantStatus || stdout != wantStdout || stderr != wantStderr {
+				t.Errorf("%s: unzip %s: exit %d\nstdout %q\nstderr %q\nInfo-ZIP: exit %d\nstdout %q\nstderr %q",
+					name, flag, status, stdout, stderr, wantStatus, wantStdout, wantStderr)
+			}
+		}
+	}
+}
+
+// TestContractAHeaderTheFileEndsInTheCommentOfAnywhere: the header the
+// file ends in the comment of is read wherever it stands in its directory:
+// here with the length it gives its comment from 4084 to 4108 bytes after
+// the directory's start, by the length of the name before it.
+func TestContractAHeaderTheFileEndsInTheCommentOfAnywhere(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+
+	for length := 4006; length <= 4030; length++ {
+		long := strings.Repeat("n", length)
+		sound := build(t, filepath.Join(dir, fmt.Sprintf("sound%d.zip", length)),
+			member{name: long, data: "zero\n", store: true},
+			member{name: "m1.txt", data: "one\n", store: true})
+
+		archive := filepath.Join(dir, fmt.Sprintf("far%d.zip", length))
+		if err := os.WriteFile(archive, overrun(1, 60000)([]byte(readFile(t, sound))), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		status, stdout, stderr := run(t, "-qql", archive, "m1.txt")
+		if status != unzipcmd.ExitEnd || stdout != mustRun(t, "-qql", sound, "m1.txt") || stderr != "" {
+			t.Errorf("a name of %d bytes: unzip -qql: exit %d\nstdout %q\nstderr %q", length, status, stdout, stderr)
+		}
+
+		status, stdout, stderr = run(t, "-p", archive)
+		if status != unzipcmd.ExitEnd || stdout != "zero\none\n" || stderr != "" {
+			t.Errorf("a name of %d bytes: unzip -p: exit %d\nstdout %q\nstderr %q", length, status, stdout, stderr)
+		}
+	}
+}
