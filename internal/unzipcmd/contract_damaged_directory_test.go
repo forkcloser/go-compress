@@ -114,6 +114,21 @@ func lengthened(by int) func([]byte) []byte {
 	}
 }
 
+// overcounted is the archive with a zip64 end record that counts a number
+// of headers more than there are.
+func overcounted(by uint64) func([]byte) []byte {
+	return func(sound []byte) []byte {
+		changed := wide(0)(sound)
+		record := changed[endOf(changed)-20-56:]
+
+		for _, field := range []int{24, 32} {
+			binary.LittleEndian.PutUint64(record[field:], binary.LittleEndian.Uint64(record[field:])+by)
+		}
+
+		return changed
+	}
+}
+
 // swallowed is the archive whose last header says its comment runs to the
 // end of the file, over the end record.
 func swallowed(sound []byte) []byte {
@@ -166,6 +181,7 @@ func damages() []damaged {
 		{"more", recounted(1), 3, counted(noHeader, "4"), true, unzipcmd.ExitFormat},
 		{"fewer", recounted(-1), 3, counted(noHeader, "4"), true, unzipcmd.ExitFormat},
 		{"uncounted", recounted(-3), 3, counted(noHeader, "4"), true, unzipcmd.ExitFormat},
+		{"widemore", overcounted(1 << 16), 3, counted(noHeader, "4"), true, unzipcmd.ExitFormat},
 		{"cut", endedAt(20), 2, "", true, unzipcmd.ExitEnd},
 		{"cutname", longNamed, 2, "", true, unzipcmd.ExitEnd},
 		{"swallowed", swallowed, 3, "", true, unzipcmd.ExitEnd},
@@ -261,7 +277,10 @@ func (d damaged) expected(t *testing.T, flag, sound, archive string) (stdout, st
 // members are read where the bytes before the archive put them. A header
 // the file ends in is status 51 and no word, and so is a directory that
 // runs to the end of the file. A directory found at its offset as written,
-// when its length is wrong, reads whole, by a zip64 end record too.
+// when its length is wrong, reads whole, by a zip64 end record too. The
+// count of a zip64 end record is all of it: 65536 headers more than there
+// are is a header that is not there, where sixteen bits would count them
+// right.
 func TestContractDamagedDirectory(t *testing.T) {
 	t.Parallel()
 
@@ -532,9 +551,10 @@ func TestContractDirectoryAfterAHeaderSignature(t *testing.T) {
 
 // uncounting is an archive of 65537 stored members, one more than the
 // count of an end record holds, with an end record that is not the zip64
-// one and counts 1: as it is, and with more than the directory's length in
-// the record.
-func uncounting(t *testing.T, dir string) (sound, long string) {
+// one and counts 1: as it is, with more than the directory's length in the
+// record, and with a zip64 end record and its locator before it that give
+// what it gives.
+func uncounting(t *testing.T, dir string) (sound, long, beside string) {
 	t.Helper()
 
 	entries := make([]member, 1<<16+1)
@@ -543,6 +563,7 @@ func uncounting(t *testing.T, dir string) (sound, long string) {
 	}
 
 	sound, long = filepath.Join(dir, "uncounting.zip"), filepath.Join(dir, "uncountinglong.zip")
+	beside = filepath.Join(dir, "uncountingbeside.zip")
 	content := []byte(readFile(t, build(t, sound, entries...)))
 	wide := endOf(content) - 20 - 56
 
@@ -553,8 +574,17 @@ func uncounting(t *testing.T, dir string) (sound, long string) {
 	length := uint32(binary.LittleEndian.Uint64(content[wide+40:]))
 	offset := uint32(binary.LittleEndian.Uint64(content[wide+48:]))
 
-	for name, more := range map[string]uint32{sound: 0, long: 50} {
-		changed := append(bytes.Clone(content[:wide]), "PK\x05\x06\x00\x00\x00\x00\x01\x00\x01\x00"...)
+	for name, more := range map[string]uint32{sound: 0, long: 50, beside: 0} {
+		changed := bytes.Clone(content[:wide])
+
+		if name == beside {
+			changed = append(changed, content[wide:wide+24]...)
+			changed = binary.LittleEndian.AppendUint64(changed, 1)
+			changed = binary.LittleEndian.AppendUint64(changed, 1)
+			changed = append(changed, content[wide+40:wide+56+20]...)
+		}
+
+		changed = append(changed, "PK\x05\x06\x00\x00\x00\x00\x01\x00\x01\x00"...)
 		changed = binary.LittleEndian.AppendUint32(changed, length+more)
 		changed = binary.LittleEndian.AppendUint32(changed, offset)
 
@@ -563,21 +593,33 @@ func uncounting(t *testing.T, dir string) (sound, long string) {
 		}
 	}
 
-	return sound, long
+	return sound, long, beside
 }
 
 // TestContractDamagedDirectoryOfMoreThanItsEndRecordCounts: the headers are
 // counted against the end record in the sixteen bits its count has, as
 // Info-ZIP and archive/zip count them: 65537 headers are the 1 it says, in
 // a directory that archive/zip refuses for its length as in one it reads.
+// With a zip64 end record beside it that says 1 as well, the count is that
+// record's, whole: the 65537 headers are then one header too many of 1, and
+// the listing has no totals.
 func TestContractDamagedDirectoryOfMoreThanItsEndRecordCounts(t *testing.T) {
 	t.Parallel()
 
-	sound, long := uncounting(t, t.TempDir())
+	sound, long, beside := uncounting(t, t.TempDir())
 	want := of(counted(missing, "50")+counted(tooLong, "50"), "NAME", long)
 
 	status, stdout, stderr := run(t, "-ql", long)
 	if status != unzipcmd.ExitError || stdout != mustRun(t, "-ql", sound) || stderr != want {
+		t.Errorf("unzip -ql: exit %d\nstdout ends %q\nstderr %q\nwant %q",
+			status, stdout[max(0, len(stdout)-200):], stderr, want)
+	}
+
+	lines := strings.SplitAfter(mustRun(t, "-ql", sound), "\n")
+	listed, want := strings.Join(lines[:len(lines)-3], ""), counted(noHeader, "65538")
+
+	status, stdout, stderr = run(t, "-ql", beside)
+	if status != unzipcmd.ExitFormat || stdout != listed || stderr != want {
 		t.Errorf("unzip -ql: exit %d\nstdout ends %q\nstderr %q\nwant %q",
 			status, stdout[max(0, len(stdout)-200):], stderr, want)
 	}
@@ -667,13 +709,13 @@ func TestContractDamagedDirectoryAsInfoZIP(t *testing.T) {
 	_, changed := trio(t, dir)
 	out := filepath.Join(dir, "out")
 
-	_, uncounted := uncounting(t, dir)
+	_, uncounted, beside := uncounting(t, dir)
 	_, short := shortened(t, dir)
 
 	runs := map[string][][]string{
 		"named":      {{"-ql", changed["third"], "nope"}},
 		"blocks":     {{"-t", many(t, dir, 16390, 16385)}, {"-t", many(t, dir, 16390, 16384)}},
-		"uncounting": {{"-ql", uncounted}},
+		"uncounting": {{"-ql", uncounted}, {"-ql", beside}},
 	}
 
 	for archive := range short {
