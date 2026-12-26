@@ -12,6 +12,7 @@ package inflate
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io"
 )
 
@@ -19,6 +20,11 @@ import (
 // read as. A stream that ends before its last block does is
 // io.ErrUnexpectedEOF.
 var ErrCorrupt = errors.New("inflate: corrupt input")
+
+// ErrIncomplete is the ErrCorrupt of a block whose literal and length
+// codes are none at all, or leave sequences of bits that begin with none
+// of them, other than one code of one bit.
+var ErrIncomplete = fmt.Errorf("%w: incomplete literal and length codes", ErrCorrupt)
 
 // Format is which of the two a stream is written in.
 type Format uint8
@@ -340,8 +346,9 @@ func (r *Reader) dynamic() error {
 	}
 
 	// The table the code lengths are read by is the first of the block's
-	// two until they are read.
-	if !r.own[0].build(first[:], false) {
+	// two until they are read. One code of one bit is read, and none at
+	// all, which no length is then read by.
+	if most, left := r.own[0].build(first[:]); left < 0 || left > 0 && most > 1 {
 		return ErrCorrupt
 	}
 
@@ -351,7 +358,14 @@ func (r *Reader) dynamic() error {
 		return err
 	}
 
-	if !r.own[0].build(all[:codes], false) || !r.own[1].build(all[codes:codes+places], true) {
+	// Of the literal and length codes one code of one bit is read; the
+	// distance codes can be any that are not too many.
+	most, left := r.own[0].build(all[:codes])
+	if left > 0 && most != 1 {
+		return ErrIncomplete
+	}
+
+	if _, far := r.own[1].build(all[codes : codes+places]); left < 0 || far < 0 {
 		return ErrCorrupt
 	}
 

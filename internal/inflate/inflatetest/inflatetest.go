@@ -329,6 +329,31 @@ func Declared(codes, places int, sizes, backs map[int]int) *Block {
 	return block
 }
 
+// Alone is the beginning of a dynamic block, the last of its stream, whose
+// first alphabet is one code of one bit, for that symbol: the block's
+// counts, for 257 literal and length codes and one distance code, and that
+// alphabet. The 258 code lengths follow, a bit of 0 for each code.
+//
+//nolint:mnd // the format's own numbers: the alphabet's nineteen lengths, of three bits
+func Alone(symbol int) *Stream {
+	stream := &Stream{}
+
+	stream.Begin(2, true)
+	stream.Bits(0, 5)
+	stream.Bits(0, 5)
+	stream.Bits(19-4, 4)
+
+	for _, each := range []int{16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15} {
+		if each == symbol {
+			stream.Bits(1, 3)
+		} else {
+			stream.Bits(0, 3)
+		}
+	}
+
+	return stream
+}
+
 // Symbols adds the codes of literals, of lengths, or of the end of the
 // block.
 func (b *Block) Symbols(symbols ...int) *Block {
