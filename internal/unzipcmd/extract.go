@@ -19,11 +19,8 @@ import (
 )
 
 const (
-	// linkHolderPermissions is the mode of the file that stands for a
-	// link until the run's end.
-	linkHolderPermissions os.FileMode = 0o600
-
-	// linkTargetCap bounds a symbolic link's target read from the archive.
+	// linkTargetCap bounds what is kept of a symbolic link's target, which
+	// no system takes that long.
 	linkTargetCap = 64 * 1024
 
 	// encryptedFlag is the general-purpose bit of an entry whose data is
@@ -160,9 +157,13 @@ type extractor struct {
 	links []linkEntry
 }
 
+// linkEntry is a link to make: its name, its target, and how many bytes
+// the file that stands for it is to hold, which is the target unless that
+// is too long to keep.
 type linkEntry struct {
 	name   string
 	target string
+	length uint64
 }
 
 type dirEntry struct {
@@ -272,9 +273,8 @@ func (e *extractor) entry(file *zip.File) {
 		}
 
 		e.directory(name, file, mode)
-	// A link with no target is none: Info-ZIP extracts the empty file.
-	case mode&fs.ModeSymlink != 0 && file.UncompressedSize64 > 0:
-		e.symlink(name, file)
+	case mode&fs.ModeSymlink != 0:
+		e.symlink(name, file, mode)
 	default:
 		e.file(name, file, mode)
 	}
@@ -539,11 +539,13 @@ func (e *extractor) exists(name string) bool {
 }
 
 func (e *extractor) file(name string, file *zip.File, mode os.FileMode) {
-	data, ok := e.open(name, file)
-	if !ok {
-		return
+	if data, ok := e.open(name, file); ok {
+		e.write(name, file, mode, data)
 	}
+}
 
+// write extracts a file's data, once it is open.
+func (e *extractor) write(name string, file *zip.File, mode os.FileMode, data *stream) {
 	if !e.parents(name, file) || e.exists(name) {
 		return
 	}
@@ -708,9 +710,20 @@ func (a *archive) copyData(out io.Writer, data *stream) error {
 	}
 }
 
-func (e *extractor) symlink(name string, file *zip.File) {
+// symlink writes a link's data to the file that stands for it until the
+// run's end, as Info-ZIP does, whatever that data is: the file is what is
+// left of a link that is not made.
+func (e *extractor) symlink(name string, file *zip.File, mode os.FileMode) {
 	data, ok := e.open(name, file)
 	if !ok {
+		return
+	}
+
+	// A link with no target is none: Info-ZIP extracts the empty file, or
+	// whatever data the member holds all the same.
+	if data.plain == 0 {
+		e.write(name, file, mode, data)
+
 		return
 	}
 
@@ -718,31 +731,61 @@ func (e *extractor) symlink(name string, file *zip.File) {
 		return
 	}
 
-	target, damage := io.ReadAll(io.LimitReader(data, linkTargetCap))
-
-	switch {
-	case damage == nil, errors.Is(damage, errCRC):
-	case errors.Is(damage, errInflate):
-		e.unlinked(name, damage)
-
-		return
-	default:
-		e.errorf("%s:  %v", e.display(name), damage)
-
-		return
-	}
-
-	// The file that stands for the link is what is not created, and
-	// Info-ZIP says so as of any file.
-	if err := e.hold(name, target, linkHolderPermissions); err != nil {
+	holder, err := e.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, anyFile)
+	if err != nil {
 		e.refused("create", name, err)
 
 		return
 	}
 
-	// A target whose CRC is wrong is a target all the same: Info-ZIP makes
-	// the link, and says of the CRC what it says of a file's.
-	e.links = append(e.links, linkEntry{name: name, target: string(target)})
+	read := &beginning{length: min(data.plain, linkTargetCap)}
+	damage := e.found.copyData(io.MultiWriter(holder, read), data)
+
+	if err := holder.Close(); err != nil {
+		e.errorf("%s:  %v", e.display(name), reason(err))
+
+		return
+	}
+
+	switch {
+	case damage == nil, errors.Is(damage, errCRC), errors.Is(damage, errInflate):
+		e.target(name, data, read, damage)
+	case errors.Is(damage, errUnknown):
+		// Info-ZIP has made the file before it looks at the method: it stays.
+		e.warnf("%s:  %v", e.display(name), damage)
+	default:
+		_ = e.root.Remove(name)
+
+		e.errorf("%s:  %v", e.display(name), damage)
+	}
+}
+
+// beginning keeps the first bytes written to it, as many as its length,
+// and counts them all.
+type beginning struct {
+	kept    []byte
+	length  uint64
+	written uint64
+}
+
+func (b *beginning) Write(data []byte) (int, error) {
+	room := b.length - uint64(len(b.kept))
+	b.kept = append(b.kept, data[:min(uint64(len(data)), room)]...)
+	b.written += uint64(len(data))
+
+	return len(data), nil
+}
+
+// target says what Info-ZIP says of a link whose data is in the file that
+// stands for it, sound or damaged, and keeps the link to make at the end.
+// The target is as many of the first bytes written as the local header
+// gives the data, read back from that file by Info-ZIP: where fewer were
+// written no link is made, and the file is left as it is: a warning, after
+// which the member's line is not ended. A target whose CRC is wrong is a
+// target all the same, and what is said of the CRC, or of data that stops
+// inflating, is what is said of a file's.
+func (e *extractor) target(name string, data *stream, read *beginning, damage error) {
+	quiet, inflating := e.opts.quiet, errors.Is(damage, errInflate)
 
 	if damage != nil {
 		e.status = worse(e.status, ExitError)
@@ -754,54 +797,45 @@ func (e *extractor) symlink(name string, file *zip.File) {
 		announced = verb(data.method)
 	}
 
+	if !quiet {
+		fmt.Fprintf(e.stdout, "%11s: %-22s  ", announced, e.display(name))
+	}
+
 	switch {
-	case e.opts.quiet && damage != nil:
+	case inflating && quiet:
+		fmt.Fprintf(e.stderr, uninflatedQuietly, damage, e.display(name))
+	case inflating:
+		fmt.Fprintf(e.stderr, uninflated, damage)
+	}
+
+	failed := read.written < data.plain
+	if failed {
+		fmt.Fprintf(e.stderr, "warning:  symbolic link (%s) failed\n", e.display(name))
+
+		e.status = worse(e.status, ExitWarning)
+	} else {
+		e.links = append(e.links, linkEntry{name: name, target: string(read.kept), length: data.plain})
+
+		if !quiet {
+			fmt.Fprintf(e.stdout, "-> %s ", read.kept)
+		}
+	}
+
+	switch {
+	case inflating:
+	case damage != nil && quiet:
 		fmt.Fprintf(e.stderr, damagedQuietly, e.display(name), damage)
-	case e.opts.quiet:
 	case damage != nil:
-		fmt.Fprintf(e.stdout, "%11s: %-22s  -> %s ", announced, e.display(name), target)
 		fmt.Fprintf(e.stderr, " %v\n", damage)
-	default:
-		fmt.Fprintf(e.stdout, "%11s: %-22s  -> %s \n", announced, e.display(name), target)
+	case !quiet && !failed:
+		fmt.Fprint(e.stdout, "\n")
 	}
 }
 
-// unlinked is a link whose target stops inflating: no link, as with
-// Info-ZIP, which says so after its lines for such data, and leaves the
-// file it was writing the target to, as it was created. That file holds
-// the windows filled before the data stopped, like any other: none, of a
-// target, which is read to the length of one at most.
-func (e *extractor) unlinked(name string, damage error) {
-	if err := e.hold(name, nil, anyFile); err != nil {
-		e.refused("create", name, err)
-
-		return
-	}
-
-	e.damaged(name, zip.Deflate, damage)
-	fmt.Fprintf(e.stderr, "warning:  symbolic link (%s) failed\n", e.display(name))
-}
-
-// hold writes the file that stands for a link until the run's end, its
-// target in it, the owner's alone.
-func (e *extractor) hold(name string, target []byte, perm os.FileMode) error {
-	holder, err := e.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
-	if err != nil {
-		return err //nolint:wrapcheck // worded by the caller
-	}
-
-	if _, err := holder.Write(target); err != nil {
-		_ = holder.Close()
-
-		return err //nolint:wrapcheck // worded by the caller
-	}
-
-	return holder.Close() //nolint:wrapcheck // worded by the caller
-}
-
-// held is whether the file left for a link is still that file, read as
-// Info-ZIP reads it: an entry of the same name extracted since, under -o,
-// took its place.
+// held is whether the file left for a link is still that file, and holds
+// the target alone, read as Info-ZIP reads it: an entry of the same name
+// extracted since, under -o, took its place, or the link's data is longer
+// than its header said.
 func (e *extractor) held(link linkEntry) bool {
 	file, err := e.root.Open(link.name)
 	if err != nil {
@@ -810,8 +844,17 @@ func (e *extractor) held(link linkEntry) bool {
 
 	defer func() { _ = file.Close() }() // read-only: a close error carries nothing
 
-	// One byte more than the target: a longer file is another.
-	data, err := io.ReadAll(io.LimitReader(file, int64(len(link.target))+1))
+	// A file of another length is another, or holds more than the target.
+	info, err := file.Stat()
+	if err != nil || info.Size() < 0 {
+		return false
+	}
+
+	if uint64(info.Size()) != link.length { // #nosec G115 -- not negative, by the test above
+		return false
+	}
+
+	data, err := io.ReadAll(io.LimitReader(file, int64(len(link.target))))
 
 	return err == nil && string(data) == link.target
 }
@@ -824,11 +867,15 @@ func (e *extractor) finishLinks() {
 	}
 
 	for _, link := range e.links {
-		// Said, and no more: under -o a later entry of the name is the one
-		// kept, as it is of any other name.
+		// Under -o a later entry of the name is the one kept, as it is of
+		// any other name. Info-ZIP's source says so and ends with the status
+		// it had; a link that was not made is an error, as it is to the
+		// build macOS ships.
 		if !e.held(link) {
 			fmt.Fprintf(e.stderr, "warning:  deferred symlink (%s) failed:\n          invalid placeholder file\n",
 				e.display(link.name))
+
+			e.status = worse(e.status, ExitError)
 
 			continue
 		}

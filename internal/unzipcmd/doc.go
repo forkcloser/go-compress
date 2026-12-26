@@ -204,12 +204,24 @@
 //
 // A symbolic link is made once every entry is in place, as Info-ZIP makes
 // it; until then a file holds its target, so nothing is extracted through
-// a link the archive brought: an entry named through one is an error. A
-// link whose target has another CRC than its header's is made all the
-// same, and the CRC is said as a file's is, status 2. One whose target does
-// not inflate is not made: after the lines for such data comes Info-ZIP's
-// "warning:  symbolic link (name) failed", and the file that was to hold
-// the target is left, empty, as Info-ZIP leaves it.
+// a link the archive brought: an entry named through one is an error. The
+// target is as many bytes of the link's data as its local header gives it,
+// as it is to Info-ZIP, and all that a stored link holds; a link of no
+// length is extracted as a file. Where the data is longer than that, the
+// link's line shows that much of it, and no link is made: the file is left
+// as it is, with Info-ZIP's "warning:  deferred symlink (name) failed:
+// invalid placeholder file" at the end. Where the data is shorter, as when
+// it stops inflating, the warning is "warning:  symbolic link (name)
+// failed" at once, the member's line is not ended, and the file is left
+// with what was written. A link that is not made is an error: the status
+// is 2 after "deferred symlink (name) failed", which is also what is said
+// of a link whose file a later entry of its name replaced, and 1 after
+// "symbolic link (name) failed", as in the build of Info-ZIP that macOS
+// ships. Info-ZIP's own source leaves the status as it was after either,
+// by functions that return nothing where one is noted as having to, and
+// is not followed in that. A link whose target has another CRC than its
+// header's is made all the same, and the CRC is said as a file's is,
+// status 2.
 //
 // What the system refuses to create is said in Info-ZIP's words, the
 // system's reason under them, and ends with Info-ZIP's status for it: 50
