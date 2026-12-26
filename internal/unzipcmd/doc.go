@@ -169,7 +169,9 @@
 // header's flags leave them to what follows the data. What a header says
 // the data inflates to is not looked at. A method the local header alone
 // names, with no decompressor for it, is Info-ZIP's "unknown compression
-// method" and status 1; extracting, the member's file is left empty.
+// method" and status 1; extracting, the member's file is left empty, with
+// the mode the system gives a new file and not the member's, as Info-ZIP
+// leaves it.
 //
 // A size the local header leaves to its zip64 field, in a field that ends
 // before it, stays the header's thirty-two ones, after Info-ZIP's warning
