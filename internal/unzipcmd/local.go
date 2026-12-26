@@ -16,6 +16,7 @@ import (
 	"io"
 	"iter"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -43,8 +44,8 @@ const unequal = "%s:  ucsize %d <> csize %d for STORED entry\n" +
 // own.
 const keyLength = 12
 
-// shortField is Info-ZIP's line for a local header whose zip64 field ends
-// before a length the header leaves to it.
+// shortField is Info-ZIP's line for a header whose zip64 field ends before
+// a number the header leaves to it.
 const shortField = "warning:  extra field (type: 0x0001) corrupt.  Continuing...\n"
 
 // What Info-ZIP says of a member whose local header does not read: where it
@@ -561,60 +562,124 @@ func (a *archive) inflate(packed io.Reader) io.Reader {
 }
 
 // locals is where the central directory puts each member's local header:
-// the offset its header there gives, as it is written.
-// The directory is read header by header from where it was found, in the
-// order archive/zip gives the members in; where a header does not read,
-// the members from it on have no place.
+// the offset its header there gives, as it is written. Where a header does
+// not read, the members from it on have no place.
 func (a *archive) locals() map[*zip.File]int64 {
 	places := make(map[*zip.File]int64, len(a.File))
-	directory := bufio.NewReader(io.NewSectionReader(a.file, a.found.at, math.MaxInt64-a.found.at))
-	fixed := make([]byte, headerLength)
 
-	for _, member := range a.File {
-		if _, err := io.ReadFull(directory, fixed); err != nil || string(fixed[:4]) != headerSignature {
-			break
-		}
-
-		name := int(binary.LittleEndian.Uint16(fixed[28:]))
-		extra := int(binary.LittleEndian.Uint16(fixed[30:]))
-		rest := make([]byte, name+extra+int(binary.LittleEndian.Uint16(fixed[32:])))
-
-		if _, err := io.ReadFull(directory, rest); err != nil {
-			break
-		}
-
-		places[member] = offset64(fixed, rest[name:name+extra])
+	for member, said := range a.headers() {
+		places[member] = said.offset
 	}
 
 	return places
 }
 
-// offset64 is the offset of a member's local header as its header in the
-// central directory gives it: in thirty-two bits, or when those are all
-// ones in the header's zip64 field, after the two sizes that are there for
-// the same reason. A header that leaves it to a field it does not have
-// gives the thirty-two ones, as it does to Info-ZIP, to which one whose
-// sixty-fourth bit is set is a negative offset.
-func offset64(fixed, extra []byte) int64 {
-	offset := binary.LittleEndian.Uint32(fixed[42:])
-	if offset != math.MaxUint32 {
-		return int64(offset)
+// number gives each member the lengths Info-ZIP reads in its header of the
+// central directory, and keeps which headers have a zip64 field that is
+// too short, by their number in the directory, the first being 0.
+func (a *archive) number() {
+	if a.Reader == nil {
+		return
 	}
 
-	field, _ := wideField(extra)
+	header := 0
 
-	// The sizes come first, each when its thirty-two bits are all ones.
-	for _, at := range []int{24, 20} {
-		if binary.LittleEndian.Uint32(fixed[at:]) == math.MaxUint32 && len(field) >= 8 {
-			field = field[8:]
+	for member, said := range a.headers() {
+		member.UncompressedSize64, member.CompressedSize64 = said.plain, said.packed
+
+		if said.short {
+			a.short = append(a.short, header)
+		}
+
+		header++
+	}
+}
+
+// headers is the members with the numbers their headers in the central
+// directory have, read header by header from where the directory was
+// found, in the order archive/zip gives the members in. It ends where a
+// header does not read.
+func (a *archive) headers() iter.Seq2[*zip.File, numbers] {
+	return func(yield func(*zip.File, numbers) bool) {
+		directory := bufio.NewReader(io.NewSectionReader(a.file, a.found.at, math.MaxInt64-a.found.at))
+		fixed := make([]byte, headerLength)
+
+		var rest []byte
+
+		for _, member := range a.File {
+			if _, err := io.ReadFull(directory, fixed); err != nil || string(fixed[:4]) != headerSignature {
+				return
+			}
+
+			name := int(binary.LittleEndian.Uint16(fixed[28:]))
+			extra := int(binary.LittleEndian.Uint16(fixed[30:]))
+			length := name + extra + int(binary.LittleEndian.Uint16(fixed[32:]))
+			rest = slices.Grow(rest[:0], length)[:length]
+
+			if _, err := io.ReadFull(directory, rest); err != nil {
+				return
+			}
+
+			if !yield(member, counted(fixed, rest[name:name+extra])) {
+				return
+			}
 		}
 	}
+}
 
-	if len(field) < 8 {
-		return math.MaxUint32
+// numbers is what a header of the central directory says of its member in
+// numbers a zip64 field may hold: the member's length, that of its data in
+// the archive, and where its local header is; and whether the field ends
+// before one the header leaves to it.
+type numbers struct {
+	plain, packed uint64
+	offset        int64
+	short         bool
+}
+
+// wide reports whether a header of the central directory, by its fixed
+// part, leaves a length or its member's place to a zip64 field.
+func wide(fixed []byte) bool {
+	return slices.ContainsFunc([]int{20, 24, 42}, func(at int) bool {
+		return binary.LittleEndian.Uint32(fixed[at:]) == math.MaxUint32
+	})
+}
+
+// counted reads a header's numbers as Info-ZIP does. One of thirty-two
+// ones is in the first zip64 field among the header's extra ones: the
+// member's length, that of its data, the offset, in that order, and after
+// them the disk the member begins on when the header has sixteen ones for
+// it. From the first one the field is too short for, they stay what the
+// header has, as they all do when it has no such field. The field is its
+// own bytes: Info-ZIP goes on into those of the field after it. An offset
+// whose sixty-fourth bit is set is a negative one, as it is to Info-ZIP.
+func counted(fixed, extra []byte) numbers {
+	plain := uint64(binary.LittleEndian.Uint32(fixed[24:]))
+	packed := uint64(binary.LittleEndian.Uint32(fixed[20:]))
+	offset := uint64(binary.LittleEndian.Uint32(fixed[42:]))
+	field, found := wideField(extra)
+	short := false
+
+	for _, number := range []*uint64{&plain, &packed, &offset} {
+		if *number != math.MaxUint32 || !found {
+			continue
+		}
+
+		if len(field) < 8 {
+			short = true
+
+			break
+		}
+
+		*number, field = binary.LittleEndian.Uint64(field), field[8:]
 	}
 
-	return int64(binary.LittleEndian.Uint64(field)) // #nosec G115 -- the bits as they are: Info-ZIP's offset is signed
+	if found && !short && binary.LittleEndian.Uint16(fixed[34:]) == math.MaxUint16 {
+		short = len(field) < 4
+	}
+
+	// #nosec G115 -- the bits as they are: Info-ZIP's offset is signed
+	return numbers{plain: plain, packed: packed, offset: int64(offset), short: short}
 }
 
 // wideField is what the first zip64 field among a header's extra ones

@@ -25,37 +25,38 @@ const (
 // before the members of its block.
 const block = 16384
 
-// header is how the header at a place in the file reads, and how long it
-// is when it is whole: its signature, its fixed part, then the name, the
-// extra field and the comment it says follow. Where the file has ended the
-// header is cut; where it ends within the signature there is no header.
-func header(file io.ReaderAt, place int64) (length int64, how int) {
-	fixed := make([]byte, headerLength)
+// header is how the header at a place in the file reads, with its fixed
+// part and how long it is when it is whole: its signature, its fixed part,
+// then the name, the extra field and the comment it says follow. Where the
+// file has ended the header is cut; where it ends within the signature
+// there is no header.
+func header(file io.ReaderAt, place int64) (fixed []byte, length int64, how int) {
+	fixed = make([]byte, headerLength)
 	held, _ := file.ReadAt(fixed, place)
 
 	switch {
 	case held == 0:
-		return 0, cutHeader
+		return nil, 0, cutHeader
 	case string(fixed[:min(held, 4)]) != headerSignature:
-		return 0, noHeader
+		return nil, 0, noHeader
 	case held < headerLength:
-		return 0, cutHeader
+		return nil, 0, cutHeader
 	}
 
 	length = headerLength + int64(binary.LittleEndian.Uint16(fixed[28:])) +
 		int64(binary.LittleEndian.Uint16(fixed[30:])) + int64(binary.LittleEndian.Uint16(fixed[32:]))
 
 	if _, err := file.ReadAt(make([]byte, 1), place+length-1); err != nil {
-		return 0, cutHeader
+		return nil, 0, cutHeader
 	}
 
-	return length, wholeHeader
+	return fixed, length, wholeHeader
 }
 
 // headed reports whether a whole header of the central directory is at a
 // place in the file.
 func headed(file io.ReaderAt, place int64) bool {
-	_, how := header(file, place)
+	_, _, how := header(file, place)
 
 	return how == wholeHeader
 }
@@ -103,75 +104,107 @@ func (f fault) say(out io.Writer) {
 	}
 }
 
-// through is the members in the order Info-ZIP comes to them, the fault
-// said on the way where Info-ZIP says it.
-func (f fault) through(files []*zip.File, out io.Writer, aside func(*zip.File) error) iter.Seq[*zip.File] {
+// through is those of the archive's members, which are in its order, in
+// the order Info-ZIP comes to them, with what it says of the directory on
+// the way, where it says it. It reads the headers of a block first, those
+// of members nobody asked for too: there it says of a header that its
+// zip64 field is too short, a warning, and sets aside a member it skips
+// for its version or its method; then it works on the others. So the
+// members skipped come before the others of their block, and what stops
+// the directory after them, in the block it stops in: one of no member
+// when the block before it is full.
+func (a *archive) through(files []*zip.File, out io.Writer, status *int) iter.Seq[*zip.File] {
 	return func(yield func(*zip.File) bool) {
-		ordered, before := inBlocks(files, aside)
+		headers := &reading{headers: a.File, asked: files, short: a.short}
 
-		for i, file := range ordered {
-			if i == before {
-				f.say(out)
-			}
-
-			if !yield(file) {
+		for last := false; !last; {
+			kept, going := headers.block(a.aside, out, status, yield)
+			if !going {
 				return
 			}
-		}
 
-		if before == len(ordered) {
-			f.say(out)
+			if last = len(kept) < block; last {
+				a.fault.say(out)
+			}
+
+			for _, member := range kept {
+				if !yield(member) {
+					return
+				}
+			}
 		}
 	}
 }
 
-// inBlocks is the members in the order Info-ZIP comes to them, and how many
-// of them come before it says what stops the directory. It reads the
-// headers of a block first, and sets aside there a member it skips for its
-// version or its method; then it works on the others. So the members
-// skipped come before the others of their block, and what stops the
-// directory after them, in the block it stops in: one of no member when
-// the block before it is full.
-func inBlocks(files []*zip.File, aside func(*zip.File) error) (ordered []*zip.File, before int) {
-	ordered = make([]*zip.File, 0, len(files))
+// reading is how far Info-ZIP has read the headers of a directory: what
+// it has not come to, of the members asked for, which are in the
+// directory's order, and of the headers whose zip64 field is too short, and
+// how many headers it has read.
+type reading struct {
+	headers []*zip.File
+	asked   []*zip.File
+	short   []int
+	read    int
+}
 
-	for {
-		read, kept := 0, 0
-		for ; read < len(files) && kept < block; read++ {
-			if aside(files[read]) == nil {
-				kept++
-			}
+// done reports whether every header is read.
+func (r *reading) done() bool {
+	return r.read == len(r.headers)
+}
+
+// block reads the headers of a block: until those of 16384 members to
+// work on are read, which it gives, or to the last. A member that is set
+// aside is yielded there, and the walk is over when that says so; what a
+// header earns raises the status.
+func (r *reading) block(
+	aside func(*zip.File) error, out io.Writer, status *int, yield func(*zip.File) bool,
+) (kept []*zip.File, going bool) {
+	for !r.done() && len(kept) < block {
+		member, earned := r.next(out)
+		*status = worse(*status, earned)
+
+		switch {
+		case member == nil:
+		case aside(member) == nil:
+			kept = append(kept, member)
+		case !yield(member):
+			return nil, false
 		}
-
-		before = len(ordered) + read - kept
-		ordered = append(ordered, files[:read]...)
-
-		slices.SortStableFunc(ordered[len(ordered)-read:], func(one, other *zip.File) int {
-			switch worked, too := aside(one) == nil, aside(other) == nil; {
-			case worked == too:
-				return 0
-			case too:
-				return -1
-			default:
-				return 1
-			}
-		})
-
-		if kept < block {
-			return ordered, before
-		}
-
-		files = files[read:]
 	}
+
+	return kept, true
+}
+
+// next reads a header: it says of one whose zip64 field is too short what
+// Info-ZIP says, and gives the status that earns, a warning, with the
+// header's member when that one was asked for.
+func (r *reading) next(out io.Writer) (member *zip.File, status int) {
+	if len(r.short) > 0 && r.short[0] == r.read {
+		fmt.Fprint(out, shortField)
+
+		r.short, status = r.short[1:], ExitWarning
+	}
+
+	if len(r.asked) > 0 && r.asked[0] == r.headers[r.read] {
+		member, r.asked = r.asked[0], r.asked[1:]
+	}
+
+	r.read++
+
+	return member, status
 }
 
 // mended is an archive's file as far as the headers of its directory read,
 // then end records that describe those headers: what archive/zip is given
-// in place of a file it refuses.
+// in place of a file it refuses. It refuses a header whose zip64 field is
+// too short for what the header leaves to it: the headers at those places,
+// which are in order, leave it nothing here, and their numbers are read
+// apart.
 type mended struct {
 	file io.ReaderAt
 	cut  int64
 	end  []byte
+	wide []int64
 }
 
 func (m mended) ReadAt(buf []byte, place int64) (int, error) {
@@ -181,6 +214,8 @@ func (m mended) ReadAt(buf []byte, place int64) (int, error) {
 		part := buf[:min(int64(len(buf)), m.cut-place)]
 
 		held, err := m.file.ReadAt(part, place)
+		m.blank(part[:held], place)
+
 		if held < len(part) {
 			return held, err //nolint:wrapcheck // an io.ReaderAt gives the error of what it reads
 		}
@@ -196,6 +231,25 @@ func (m mended) ReadAt(buf []byte, place int64) (int, error) {
 	return done, nil
 }
 
+// blank writes zeros over the two lengths and the offset of the headers
+// that leave one to a zip64 field, in what was read at a place.
+func (m mended) blank(buf []byte, place int64) {
+	first, _ := slices.BinarySearch(m.wide, place-headerLength)
+
+	for _, header := range m.wide[first:] {
+		if header >= place+int64(len(buf)) {
+			return
+		}
+
+		for _, numbers := range [][2]int64{{20, 28}, {42, 46}} {
+			from, to := max(header+numbers[0], place), min(header+numbers[1], place+int64(len(buf)))
+			if from < to {
+				clear(buf[from-place : to-place])
+			}
+		}
+	}
+}
+
 // salvage reads the directory of an archive that archive/zip refuses, from
 // where it was found: its headers one by one while they read, as Info-ZIP
 // goes through them. It gives the members of those headers, and what
@@ -204,14 +258,21 @@ func (m mended) ReadAt(buf []byte, place int64) (int, error) {
 // after the count is reached. An error is archive/zip's, of headers it
 // still refuses.
 func (e ending) salvage(file io.ReaderAt, found located) (*zip.Reader, fault, error) {
-	var count uint64
+	var (
+		count  uint64
+		places []int64
+	)
 
 	end, how := found.at, noHeader
 
 	for !e.empty() {
-		length, read := header(file, end)
+		fixed, length, read := header(file, end)
 		if how = read; how != wholeHeader {
 			break
+		}
+
+		if wide(fixed) {
+			places = append(places, end)
 		}
 
 		count++
@@ -223,7 +284,7 @@ func (e ending) salvage(file io.ReaderAt, found located) (*zip.Reader, fault, er
 		stopped = fault{status: ExitEnd, number: count + 1}
 	}
 
-	view := mended{file: file, cut: end}
+	view := mended{file: file, cut: end, wide: places}
 
 	// #nosec G115 -- a length in the file and two places in it: none is negative
 	length, offset, place := uint64(end-found.at), uint64(found.at-found.shift), uint64(end)
