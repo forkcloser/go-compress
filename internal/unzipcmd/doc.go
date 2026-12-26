@@ -228,8 +228,10 @@
 // Of either kind, blocks that are more than the format are read as
 // Info-ZIP reads them: one that declares 287 or 288 literal and length
 // codes, or as many distance codes as Deflate64 has where the data is
-// Deflate, when no data is written in the codes the format has not; and
-// one whose distance codes are less than a whole code.
+// Deflate, when no data is written in the codes the format has not; one
+// whose distance codes are less than a whole code; and one whose code
+// lengths begin with a run of the length before, which is then no length,
+// where other readers of the format refuse the block.
 //
 // Shrunk data has no end of its own, and is read to the last of its bytes
 // whatever length the member's headers give it: what is wrong with it shows
