@@ -143,7 +143,8 @@ func members(opts *options, name string, all []*zip.File, stopped fault, stdout,
 	case opts.test:
 		return test(opts, name, files, stopped, missed, left, stdout)
 	case opts.pipe:
-		return cautions(stderr, missed, worse(worse(pipe(files, stopped, stdout, stderr), left), stopped.status))
+		return stopped.noted(stderr, report, cautions(stderr, missed,
+			worse(worse(pipe(files, stopped, stdout, stderr), left), stopped.status)))
 	case opts.list && stopped.status != ExitOK:
 		// A listing ends where its directory does: no totals, and the
 		// status of what stopped it, whatever the patterns left.
@@ -155,10 +156,10 @@ func members(opts *options, name string, all []*zip.File, stopped fault, stdout,
 		// A listing says nothing of a pattern.
 		list(files, stdout, opts.quieter, true)
 
-		return left
+		return stopped.noted(stderr, "", left)
 	default:
-		return cautions(stderr, missed,
-			worse(worse(extract(opts, files, stopped, stdout, stderr), left), stopped.status))
+		return stopped.noted(stderr, report, cautions(stderr, missed,
+			worse(worse(extract(opts, files, stopped, stdout, stderr), left), stopped.status)))
 	}
 }
 
