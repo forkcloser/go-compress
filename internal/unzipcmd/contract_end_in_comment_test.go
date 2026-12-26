@@ -78,11 +78,26 @@ func recordsInComments(inner string) []displaced {
 	}
 }
 
+// shownOfRecords is what is displayed of the comment of each of
+// recordsInComments, which is what the comment has before its first NUL
+// byte: a signature, the start of another archive's first header with the
+// low byte of the version it needs, or all of a comment that has none.
+func shownOfRecords(name string) string {
+	switch name {
+	case "an-archive", "an-archive-then-more":
+		return "PK\x03\x04\x14\n"
+	case "two-signatures":
+		return "PK\x05\x06 and PK\x05\x06 again, with more than a record is long\n"
+	}
+
+	return "PK\x05\x06\n"
+}
+
 // TestContractAnEndRecordInAComment: an archive whose comment holds the
 // signature of an end record is read by its own end record, the one whose
 // comment ends where the file ends, and not by what follows the signature
 // in the comment: it is listed, tested, piped and extracted as it is
-// without the comment. Info-ZIP reads the record in the comment, and the
+// without the comment, after the comment is displayed. Info-ZIP reads the record in the comment, and the
 // archive is then empty to it, or the other archive, after bytes it does
 // not account for.
 func TestContractAnEndRecordInAComment(t *testing.T) {
@@ -93,7 +108,7 @@ func TestContractAnEndRecordInAComment(t *testing.T) {
 	sound, changed := written(t, dir, cases)
 
 	for _, tc := range cases {
-		tc.reads(t, dir, sound, changed[tc.name])
+		tc.readsAfter(t, dir, sound, changed[tc.name], shownOfRecords(tc.name))
 	}
 }
 
