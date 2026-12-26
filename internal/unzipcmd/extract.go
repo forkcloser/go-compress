@@ -51,11 +51,13 @@ const (
 )
 
 // The entries Info-ZIP skips rather than fails: one whose password it
-// cannot get, in its words, and one it sets aside by its central header,
-// which a versionError or a methodError words.
+// cannot get, in its words, one it sets aside by its central header, which
+// a versionError or a methodError words, and one it asks about before it
+// writes it, in its question, which nothing answers here.
 var (
 	errPassword = errors.New("unable to get password")
 	errAside    = errors.New("set aside")
+	errQuestion = errors.New("stored in VMS format.  Extract anyway? (y/n)")
 )
 
 // The versions of the format Info-ZIP can extract, ten times each: 4.5,
@@ -248,7 +250,7 @@ func (e *extractor) open(name string, file *zip.File) (*stream, bool) {
 // set aside is skipped whatever it is and whatever its name: Info-ZIP sets
 // it aside by its header, and looks at nothing else of it.
 func (e *extractor) entry(file *zip.File) {
-	if aside(file) != nil {
+	if e.found.aside(file) != nil {
 		_, _ = e.open(file.Name, file)
 
 		return
@@ -638,13 +640,17 @@ func (e *extractor) damaged(name string, method uint16, mismatch error) {
 // skipped writes Info-ZIP's line for an entry it skips, under the name the
 // archive has for it, and is the status that leaves the run with: none for
 // any other error. Quiet drops the line of an entry set aside, never the
-// password's.
+// password's nor the question.
 func skipped(out io.Writer, name string, err error, quiet bool) int {
 	switch {
 	case errors.Is(err, errPassword):
 		fmt.Fprintf(out, "%11s: %-22s  %v\n", "skipping", name, err)
 
 		return ExitPassword
+	case errors.Is(err, errQuestion):
+		fmt.Fprintf(out, "\n%s:  %v ", name, err)
+
+		return ExitUnsupported
 	case errors.Is(err, errAside):
 		if !quiet {
 			fmt.Fprintf(out, "%11s: %-22s  %v\n", "skipping", name, err)

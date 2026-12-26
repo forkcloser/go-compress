@@ -105,9 +105,9 @@ func (f fault) say(out io.Writer) {
 
 // through is the members in the order Info-ZIP comes to them, the fault
 // said on the way where Info-ZIP says it.
-func (f fault) through(files []*zip.File, out io.Writer) iter.Seq[*zip.File] {
+func (f fault) through(files []*zip.File, out io.Writer, aside func(*zip.File) error) iter.Seq[*zip.File] {
 	return func(yield func(*zip.File) bool) {
-		ordered, before := inBlocks(files)
+		ordered, before := inBlocks(files, aside)
 
 		for i, file := range ordered {
 			if i == before {
@@ -132,7 +132,7 @@ func (f fault) through(files []*zip.File, out io.Writer) iter.Seq[*zip.File] {
 // skipped come before the others of their block, and what stops the
 // directory after them, in the block it stops in: one of no member when
 // the block before it is full.
-func inBlocks(files []*zip.File) (ordered []*zip.File, before int) {
+func inBlocks(files []*zip.File, aside func(*zip.File) error) (ordered []*zip.File, before int) {
 	ordered = make([]*zip.File, 0, len(files))
 
 	for {
