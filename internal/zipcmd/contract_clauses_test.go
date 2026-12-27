@@ -44,8 +44,12 @@ func TestContractLevelIsTheLevelUsed(t *testing.T) {
 		archive := []byte(mustRun(t, "", "-q", level, "-", "prose.txt"))
 
 		reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
-		if err != nil || len(reader.File) != 1 {
-			t.Fatalf("%s: %v, %d entries", level, err, len(reader.File))
+		if err != nil {
+			t.Fatalf("%s: %v", level, err)
+		}
+
+		if len(reader.File) != 1 {
+			t.Fatalf("%s: %d entries", level, len(reader.File))
 		}
 
 		entry := reader.File[0]
