@@ -659,7 +659,7 @@ func (e *extractor) damaged(name string, method uint16, mismatch error) {
 	case quiet:
 		fmt.Fprintf(e.stderr, damagedQuietly, e.display(name), mismatch)
 	case inflating:
-		fmt.Fprintf(e.stderr, uninflated, mismatch)
+		fmt.Fprintf(e.stderr, uninflated, note(mismatch), mismatch)
 	default:
 		fmt.Fprintf(e.stderr, " %v\n", mismatch)
 	}
@@ -849,7 +849,7 @@ func (e *extractor) target(name string, data *stream, read *beginning, damage er
 	case inflating && quiet:
 		fmt.Fprintf(e.stderr, uninflatedQuietly, damage, e.display(name))
 	case inflating:
-		fmt.Fprintf(e.stderr, uninflated, damage)
+		fmt.Fprintf(e.stderr, uninflated, note(damage), damage)
 	}
 
 	failed := read.written < data.plain

@@ -174,7 +174,7 @@ func verdict(out io.Writer, name string, err error, quiet bool) int {
 		fmt.Fprintf(out, uninflatedQuietly, err, name)
 	case errors.Is(err, errInflate):
 		fmt.Fprint(out, line)
-		fmt.Fprintf(out, uninflated, err)
+		fmt.Fprintf(out, uninflated, note(err), err)
 	case err != nil:
 		fmt.Fprintf(out, "%s %v\n", line, err)
 	default:

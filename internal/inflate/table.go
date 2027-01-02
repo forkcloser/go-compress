@@ -27,13 +27,12 @@ type table struct {
 }
 
 // build makes the table of an alphabet from the length of each symbol's
-// code, where 0 is a symbol with none, and reports whether the lengths are
-// those of a code: every sequence of bits begins with one code and one
-// only. Lengths that leave sequences which begin with none are taken all
-// the same when partial is set, and whether it is or not when they are no
-// length at all, or one of one bit: such a sequence is then read as no
-// symbol.
-func (t *table) build(sizes []uint8, partial bool) bool {
+// code, where 0 is a symbol with none. It is the longest of those lengths,
+// and what they leave of a code: nothing when every sequence of bits begins
+// with one code and one only, more than nothing when some begin with none,
+// and less when some would begin with two, which makes no table. A
+// sequence that begins with no code is read as no symbol.
+func (t *table) build(sizes []uint8) (most, left int) {
 	var count [longest + 1]int
 
 	for _, size := range sizes {
@@ -46,7 +45,7 @@ func (t *table) build(sizes []uint8, partial bool) bool {
 	// length, then of symbol.
 	var next [longest + 1]int
 
-	code, most := 0, 0
+	code := 0
 
 	for size := 1; size <= longest; size++ {
 		code <<= 1
@@ -62,10 +61,9 @@ func (t *table) build(sizes []uint8, partial bool) bool {
 		}
 	}
 
-	// What is left of the codes of the longest length: none, when the code
-	// is whole.
-	if left := 1<<longest - code; left < 0 || left > 0 && most > 1 && !partial {
-		return false
+	// In codes of the longest length a code can have.
+	if left = 1<<longest - code; left < 0 {
+		return most, left
 	}
 
 	t.wide = uint(max(most-direct, 0)) // #nosec G115 -- 6 at most
@@ -77,7 +75,7 @@ func (t *table) build(sizes []uint8, partial bool) bool {
 		}
 	}
 
-	return true
+	return most, left
 }
 
 // set gives a symbol its code, of that many bits: in the first part at
@@ -137,8 +135,8 @@ func fixedTables() *[2]table {
 	}
 
 	tables := &[2]table{}
-	tables[0].build(sizes[:], false)
-	tables[1].build(places[:], false)
+	tables[0].build(sizes[:])
+	tables[1].build(places[:])
 
 	return tables
 }

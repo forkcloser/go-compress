@@ -92,7 +92,13 @@ var errUnshrink error = otherwise("invalid compressed data to unshrink")
 // errExplode is the same of imploded data.
 var errExplode error = otherwise("invalid compressed data to explode")
 
-// otherwise is an errInflate in the words of another method.
+// errLacking is errInflate for a block whose literal and length codes are
+// less than a whole code: Info-ZIP notes it before those words, where it
+// is not quiet.
+var errLacking error = otherwise("invalid compressed data to inflate")
+
+// otherwise is an errInflate of another kind: in the words of another
+// method, or one Info-ZIP has a note for.
 type otherwise string
 
 func (o otherwise) Error() string {
@@ -104,12 +110,24 @@ func (otherwise) Is(target error) bool {
 }
 
 // uninflated is Info-ZIP's line for such data after the line that names
-// its member, which it ends; uninflatedQuietly, the line where none named
-// it: the words, then the name.
+// its member, which it ends, after its note if it has one for the data;
+// uninflatedQuietly, the line where none named it: the words, then the
+// name.
 const (
-	uninflated        = "\n  error:  %v\n"
+	uninflated        = "%s\n  error:  %v\n"
 	uninflatedQuietly = "  error:  %v %s\n"
 )
+
+// note is what Info-ZIP writes of data that does not inflate before its
+// words for it, on the line that names the member: nothing, but for
+// errLacking.
+func note(err error) string {
+	if errors.Is(err, errLacking) {
+		return "(incomplete l-tree)  "
+	}
+
+	return ""
+}
 
 // misfit is imploded data that gave the member's bytes from another number
 // of its own than the member holds. To Info-ZIP fewer is a warning, after
@@ -580,6 +598,8 @@ func (s *stream) Read(buf []byte) (int, error) {
 	held, err := s.data.Read(buf)
 	_, _ = s.sum.Write(buf[:held]) // a hash never fails to write
 
+	// An error of the archive's own file is none of these: it stays what
+	// it is.
 	switch {
 	case errors.Is(err, io.EOF):
 		return held, s.ended()
@@ -587,10 +607,9 @@ func (s *stream) Read(buf []byte) (int, error) {
 		return held, errUnshrink
 	case errors.Is(err, implode.ErrCorrupt):
 		return held, errExplode
-	}
-
-	// An error of the archive's own file is neither: it stays what it is.
-	if errors.Is(err, inflate.ErrCorrupt) || errors.Is(err, io.ErrUnexpectedEOF) {
+	case errors.Is(err, inflate.ErrIncomplete):
+		return held, errLacking
+	case errors.Is(err, inflate.ErrCorrupt), errors.Is(err, io.ErrUnexpectedEOF):
 		return held, errInflate
 	}
 
