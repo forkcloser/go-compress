@@ -72,7 +72,7 @@ func TestContractADotDotBeforeASlashIsStillSkipped(t *testing.T) {
 
 	status, stdout, stderr := run(t, "-o", archive, "-d", out)
 	if status != unzipcmd.ExitWarning || !strings.Contains(stdout, out+"/b/__ ") ||
-		stderr != "warning:  skipped \"../\" path component(s) in b/../..\n" ||
+		!strings.Contains(stdout, "warning:  skipped \"../\" path component(s) in b/../..\n") || stderr != "" ||
 		!slices.Equal(under(t, out), []string{"b/", "b/__"}) {
 		t.Errorf("exit %d\nstdout %q\nstderr %q\ncreated %q", status, stdout, stderr, under(t, out))
 	}

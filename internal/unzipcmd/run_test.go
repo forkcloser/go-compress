@@ -401,7 +401,7 @@ func TestSafety(t *testing.T) {
 		member{name: "escape/inner.txt", data: "i"},
 	)
 
-	status, _, stderr := run(t, "-q", archive, "-d", out)
+	status, stdout, stderr := run(t, archive, "-d", out)
 	if status != unzipcmd.ExitError {
 		t.Errorf("exit %d\n%s", status, stderr)
 	}
@@ -409,11 +409,14 @@ func TestSafety(t *testing.T) {
 	for _, want := range []string{
 		`skipped "../" path component(s) in ../../evil.txt`,
 		`skipped "../" path component(s) in ok/../fine.txt`,
-		out + "/escape exists but is not directory",
 	} {
-		if !strings.Contains(stderr, want) {
-			t.Errorf("stderr lacks %q:\n%s", want, stderr)
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, stdout)
 		}
+	}
+
+	if want := out + "/escape exists but is not directory"; !strings.Contains(stderr, want) {
+		t.Errorf("stderr lacks %q:\n%s", want, stderr)
 	}
 
 	for name, content := range map[string]string{"evil.txt": "e", "abs.txt": "a", "ok/fine.txt": "f"} {

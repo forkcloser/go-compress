@@ -35,8 +35,8 @@ func TestContractANameTheProcessHasReported(t *testing.T) {
 
 		into := filepath.Join(t.TempDir(), "into")
 
-		status, stdout, stderr := run(t, "-q", archive, "-d", into)
-		if status != unzipcmd.ExitWarning || stdout != "" || stderr != skipped {
+		status, stdout, stderr := run(t, archive, "-d", into)
+		if status != unzipcmd.ExitWarning || !strings.Contains(stdout, skipped) || stderr != "" {
 			t.Errorf("GODEBUG=%q: unzip: exit %d\nstdout %q\nstderr %q", setting, status, stdout, stderr)
 		}
 

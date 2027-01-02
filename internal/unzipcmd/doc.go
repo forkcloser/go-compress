@@ -94,16 +94,19 @@
 // once they are out is not extracted, which is Info-ZIP's error for it and
 // status 2, after its directories are made. A part of a name that is empty
 // or "." before a slash is no directory: the entry is created, and named
-// on its line, without it. A file whose name, or the last part of it, is "."
-// or ".." is created as "_" or "__", as Info-ZIP creates it where the slash
-// separates the elements of a path; here it is so on every system, where
-// Info-ZIP's build for Windows has no such rule. A semicolon that digits
-// alone follow, or nothing, at the end of a file's name is a VMS version
-// number, which Info-ZIP cuts before it looks for those two names: "f;1" is
-// created as "f", and ";1" is a name that ends with nothing. -V keeps it,
-// and one in a directory's name stays. Where the backslash separates the
-// elements of a path the rule for the bytes is that of Info-ZIP's build for
-// Windows: 127 and 255 stay, and -^ is no option.
+// on its line, without it. So is it without a ".." before a slash, which
+// Info-ZIP's warning says on standard output, before the entry's line, and
+// status 1; under -q the warning is neither written nor counted, as in
+// Info-ZIP. A file whose name, or the last part of it, is "." or ".." is
+// created as "_" or "__", as Info-ZIP creates it where the slash separates
+// the elements of a path; here it is so on every system, where Info-ZIP's
+// build for Windows has no such rule. A semicolon that digits alone follow,
+// or nothing, at the end of a file's name is a VMS version number, which
+// Info-ZIP cuts before it looks for those two names: "f;1" is created as
+// "f", and ";1" is a name that ends with nothing. -V keeps it, and one in a
+// directory's name stays. Where the backslash separates the elements of a
+// path the rule for the bytes is that of Info-ZIP's build for Windows: 127
+// and 255 stay, and -^ is no option.
 //
 // A symbolic link is made once every entry is in place, as Info-ZIP makes
 // it; until then a file holds its target, so nothing is extracted through
@@ -126,10 +129,10 @@
 // in a header of the central directory, 81 when an entry's method is not
 // supported. An exclude that took no member is cautioned of, as a member
 // pattern that matched nothing is, and changes no status; a listing says
-// nothing of either. Diagnostics go to standard error, but
-// under -t: what is wrong with the command line or the archive, and what
-// the test finds, its cautions included, goes to standard output with
-// the rest of its lines, as Info-ZIP's does.
+// nothing of either. Diagnostics go to standard error, but the warning for a
+// ".." that is skipped, and but under -t: what is wrong with the command
+// line or the archive, and what the test finds, its cautions included, goes
+// to standard output with the rest of its lines, as Info-ZIP's does.
 //
 // Times are Info-ZIP's too: an entry that carries a universal time is
 // listed, and dated when extracted, at that instant in the local zone; one
@@ -138,5 +141,6 @@
 // -q is counted, as Info-ZIP counts it. Once, it leaves out the archive's
 // name and a line for each entry that is sound. More than once, a test
 // writes no summary and a listing no heading and no totals; what is wrong
-// is still said, and the status is the same.
+// is still said, and the status is the same, but for a ".." that is
+// skipped.
 package unzipcmd
