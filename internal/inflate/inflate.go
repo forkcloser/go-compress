@@ -1,12 +1,13 @@
-// Package deflate64 inflates Deflate64, method 9 of a zip archive: Deflate
-// with a window of 65536 bytes, matches of up to 65538 bytes, and two more
-// distance codes.
+// Package inflate inflates the data of methods 8 and 9 of a zip archive:
+// Deflate, and Deflate64, which is Deflate with a window of 65536 bytes,
+// matches of up to 65538 bytes, and two more distance codes.
 //
-// It reads two kinds of block that are more than the format, as Info-ZIP's
-// unzip does: one that declares 287 or 288 literal and length codes, the
-// last two of which no data is written in, and one whose distance codes are
-// less than a whole code.
-package deflate64
+// It reads blocks that are more than either format, as Info-ZIP's unzip
+// does: one that declares 287 or 288 literal and length codes, the last two
+// of which no data is written in; one whose distance codes are less than a
+// whole code; and, in Deflate, one that declares the two distance codes
+// Deflate has not, which no data is written in either.
+package inflate
 
 import (
 	"bufio"
@@ -14,9 +15,19 @@ import (
 	"io"
 )
 
-// ErrCorrupt is the error of data that is no Deflate64 stream. A stream
-// that ends before its last block does is io.ErrUnexpectedEOF.
-var ErrCorrupt = errors.New("deflate64: corrupt input")
+// ErrCorrupt is the error of data that is no stream of the format it is
+// read as. A stream that ends before its last block does is
+// io.ErrUnexpectedEOF.
+var ErrCorrupt = errors.New("inflate: corrupt input")
+
+// Format is which of the two a stream is written in.
+type Format uint8
+
+// The two formats.
+const (
+	Deflate Format = iota
+	Deflate64
+)
 
 const (
 	windowSize = 1 << 16
@@ -27,6 +38,11 @@ const (
 	literals    = 288 // as many as a block can declare
 	distances   = 32
 	orders      = 19 // the codes that code lengths are written in
+
+	// What Deflate has otherwise: its last length code is its longest
+	// match, with no bits after it, and it has two distance codes fewer.
+	deflateLongest   = 258
+	deflateDistances = 30
 )
 
 // What a block is read by, after its three first bits.
@@ -51,11 +67,12 @@ type byteSource interface {
 	io.ByteReader
 }
 
-// Reader inflates one Deflate64 stream at a time.
+// Reader inflates one stream at a time.
 type Reader struct {
-	src  byteSource
-	bits uint64 // read and not used yet, the next one lowest
-	held uint   // how many of them
+	src    byteSource
+	format Format
+	bits   uint64 // read and not used yet, the next one lowest
+	held   uint   // how many of them
 
 	// The last bytes inflated, written around: all of it is history once it
 	// was filled, and window[given:at] is still to be read from the Reader.
@@ -75,24 +92,25 @@ type Reader struct {
 	err error
 }
 
-// NewReader is a Reader of the stream in src. It reads no further than the
-// end of the stream when src is an io.ByteReader, and may read more of src
-// than the stream when it is not.
-func NewReader(src io.Reader) *Reader {
+// NewReader is a Reader of the stream in src, which is written in that
+// format. It reads no further than the end of the stream when src is an
+// io.ByteReader, and may read more of src than the stream when it is not.
+func NewReader(src io.Reader, format Format) *Reader {
 	reader := &Reader{window: make([]byte, windowSize)}
-	reader.Reset(src)
+	reader.Reset(src, format)
 
 	return reader
 }
 
-// Reset makes the Reader read another stream, from its beginning.
-func (r *Reader) Reset(src io.Reader) {
+// Reset makes the Reader read another stream, from its beginning, in the
+// format that one is written in.
+func (r *Reader) Reset(src io.Reader, format Format) {
 	both, ok := src.(byteSource)
 	if !ok {
 		both = bufio.NewReader(src)
 	}
 
-	*r = Reader{src: both, window: r.window, fixed: r.fixed}
+	*r = Reader{src: both, format: format, window: r.window, fixed: r.fixed}
 }
 
 // Read gives the next bytes of the stream inflated, and io.EOF after the
@@ -494,7 +512,7 @@ func (r *Reader) coded() error {
 }
 
 // The lengths of matches by their code, and the bits that add to each: the
-// last code is any length, in sixteen bits.
+// last code is Deflate64's, any length in sixteen bits.
 var (
 	//nolint:gochecknoglobals // a table that is read, and never written
 	lengthBase = [lengths]uint16{
@@ -541,6 +559,9 @@ func (r *Reader) matched(code int) error {
 
 	// #nosec G602 -- a code after the end of block's, and below lengths
 	length, width := int(lengthBase[code]), uint(lengthMore[code])
+	if code == lengths-1 && r.format == Deflate {
+		length, width = deflateLongest, 0
+	}
 
 	for held < width {
 		next, err := src.ReadByte()
@@ -590,9 +611,12 @@ func (r *Reader) matched(code int) error {
 	bits >>= need
 	held -= need
 
-	// #nosec G602 -- a table of 32 symbols at most
 	place := int(entry >> lengthBits)
-	far := uint(backMore[place])
+	if place >= deflateDistances && r.format == Deflate {
+		return ErrCorrupt
+	}
+
+	far := uint(backMore[place]) // #nosec G602 -- a table of 32 symbols at most
 
 	for held < far {
 		next, err := src.ReadByte()

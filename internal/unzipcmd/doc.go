@@ -215,11 +215,16 @@
 // bytes that were filled before it stopped, as with Info-ZIP; the file is
 // left, with its mode and its time. Nothing is said of its CRC then, and the
 // status is 2 whatever that CRC is: the build of Info-ZIP that macOS ships
-// compares the two after the error, and ends with 0 where they agree. The
-// decompressor of Deflate is Go's, and that of Deflate64 this module's: both
-// refuse some damaged streams that Info-ZIP's inflates to their end and
+// compares the two after the error, and ends with 0 where they agree. Some
+// damaged streams are refused that Info-ZIP inflates to their end and
 // reports for their CRC, a match that reaches back before the first byte for
 // one. The status is 2 from both, and the line is another.
+//
+// Of either kind, blocks that are more than the format are read as
+// Info-ZIP reads them: one that declares 287 or 288 literal and length
+// codes, or as many distance codes as Deflate64 has where the data is
+// Deflate, when no data is written in the codes the format has not; and
+// one whose distance codes are less than a whole code.
 //
 // Shrunk data has no end of its own, and is read to the last of its bytes
 // whatever length the member's headers give it: what is wrong with it shows

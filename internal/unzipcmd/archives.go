@@ -14,7 +14,7 @@ import (
 
 	"github.com/forkcloser/go-xos"
 
-	"github.com/forkcloser/go-compress/internal/deflate64"
+	"github.com/forkcloser/go-compress/internal/inflate"
 )
 
 // noArchiveIn is what Info-ZIP says of a file it finds no archive in.
@@ -63,9 +63,8 @@ type archive struct {
 	// files.
 	asks bool
 
-	inflater   inflater
-	inflater64 *deflate64.Reader
-	window     []byte
+	inflater *inflate.Reader
+	window   []byte
 }
 
 // What a name tried is.
