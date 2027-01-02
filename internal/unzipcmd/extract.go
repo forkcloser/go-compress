@@ -187,11 +187,12 @@ func (e *extractor) entry(file *zip.File) {
 }
 
 // memberName is where an entry lands: leading slashes and ".." components
-// dropped, each with Info-ZIP's warning, the base name alone under -j, and
-// unless -^ without the bytes Info-ZIP leaves out of a name; an empty
-// result is nothing to extract, and an error when the slashes were all of
-// the name. A file's name that ends with nothing once those bytes are out
-// is Info-ZIP's error, after its directories are made.
+// dropped, each with Info-ZIP's warning, an empty or "." one before a slash
+// with none, the base name alone under -j, and unless -^ without the bytes
+// Info-ZIP leaves out of a name; an empty result is nothing to extract, and
+// an error when the slashes were all of the name. A file's name that ends
+// with nothing once those bytes are out is Info-ZIP's error, after its
+// directories are made.
 func (e *extractor) memberName(file *zip.File) (string, bool) {
 	raw := file.Name
 
@@ -215,14 +216,15 @@ func (e *extractor) memberName(file *zip.File) (string, bool) {
 	kept := parts[:0]
 	skipped := false
 
-	for _, part := range parts {
-		if part == ".." {
+	for index, part := range parts {
+		switch {
+		case part == "..":
 			skipped = true
-
-			continue
+		case index < len(parts)-1 && (part == "" || part == "."):
+			// A directory that is none: not part of the name created.
+		default:
+			kept = append(kept, part)
 		}
-
-		kept = append(kept, part)
 	}
 
 	if skipped {
