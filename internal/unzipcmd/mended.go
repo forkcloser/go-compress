@@ -18,6 +18,7 @@ const (
 	wholeHeader = iota // all of it is there
 	noHeader           // the signature is not a header's
 	cutHeader          // the file ends in it
+	cutComment         // the file ends in its comment, or right before it
 )
 
 // block is how many members Info-ZIP reads the headers of before it works
@@ -26,31 +27,43 @@ const (
 const block = 16384
 
 // header is how the header at a place in the file reads, with its fixed
-// part and how long it is when it is whole: its signature, its fixed part,
+// part, as much as the file has of it, and how long it is when it is whole: its signature, its fixed part,
 // then the name, the extra field and the comment it says follow. Where the
 // file has ended the header is cut; where it ends within the signature
-// there is no header.
+// there is no header. A header the file ends in the comment of is as long
+// as the file has it: Info-ZIP has read all it works on its member by.
 func header(file io.ReaderAt, place int64) (fixed []byte, length int64, how int) {
 	fixed = make([]byte, headerLength)
 	held, _ := file.ReadAt(fixed, place)
 
 	switch {
 	case held == 0:
-		return nil, 0, cutHeader
+		return fixed, 0, cutHeader
 	case string(fixed[:min(held, 4)]) != headerSignature:
-		return nil, 0, noHeader
+		return fixed, 0, noHeader
 	case held < headerLength:
-		return nil, 0, cutHeader
+		return fixed, 0, cutHeader
 	}
 
-	length = headerLength + int64(binary.LittleEndian.Uint16(fixed[28:])) +
-		int64(binary.LittleEndian.Uint16(fixed[30:])) + int64(binary.LittleEndian.Uint16(fixed[32:]))
+	before, comment := uncommented(fixed), int64(binary.LittleEndian.Uint16(fixed[commentField:]))
 
-	if _, err := file.ReadAt(make([]byte, 1), place+length-1); err != nil {
-		return nil, 0, cutHeader
+	if _, err := file.ReadAt(make([]byte, 1), place+before+comment-1); err == nil {
+		return fixed, before + comment, wholeHeader
 	}
 
-	return fixed, length, wholeHeader
+	if _, err := file.ReadAt(make([]byte, 1), place+before-1); err != nil {
+		return fixed, 0, cutHeader
+	}
+
+	held, _ = file.ReadAt(make([]byte, comment), place+before)
+
+	return fixed, before + int64(held), cutComment
+}
+
+// uncommented is how long a header is before its comment: its fixed part,
+// its name and its extra field.
+func uncommented(fixed []byte) int64 {
+	return headerLength + int64(binary.LittleEndian.Uint16(fixed[28:])) + int64(binary.LittleEndian.Uint16(fixed[30:]))
 }
 
 // headed reports whether a whole header of the central directory is at a
@@ -73,10 +86,13 @@ func signed(file io.ReaderAt, place int64) bool {
 // reached, or after it: the status that earns, none when nothing does, and
 // the number of the header that does not read, the first being 1. A
 // directory that nothing stops is unended when no end record follows it.
+// One the file ends in the comment of a header stops after that header,
+// whose member is worked on.
 type fault struct {
 	status  int
 	number  uint64
 	unended bool
+	comment bool
 }
 
 // endNote is Info-ZIP's note for a directory that no end record follows.
@@ -199,12 +215,15 @@ func (r *reading) next(out io.Writer) (member *zip.File, status int) {
 // in place of a file it refuses. It refuses a header whose zip64 field is
 // too short for what the header leaves to it: the headers at those places,
 // which are in order, leave it nothing here, and their numbers are read
-// apart.
+// apart. It refuses a header the file ends in the comment of: the header
+// at that place says here that its comment is as long as the file has it.
 type mended struct {
 	file io.ReaderAt
 	cut  int64
 	end  []byte
 	wide []int64
+	last int64
+	held []byte
 }
 
 func (m mended) ReadAt(buf []byte, place int64) (int, error) {
@@ -232,8 +251,16 @@ func (m mended) ReadAt(buf []byte, place int64) (int, error) {
 }
 
 // blank writes zeros over the two lengths and the offset of the headers
-// that leave one to a zip64 field, in what was read at a place.
+// that leave one to a zip64 field, in what was read at a place, and the
+// length the file has of its comment over the one the last header gives,
+// when the file ends in that comment.
 func (m mended) blank(buf []byte, place int64) {
+	for index, value := range m.held {
+		if at := m.last + commentField + int64(index) - place; at >= 0 && at < int64(len(buf)) {
+			buf[at] = value
+		}
+	}
+
 	first, _ := slices.BinarySearch(m.wide, place-headerLength)
 
 	for _, header := range m.wide[first:] {
@@ -255,24 +282,28 @@ func (m mended) blank(buf []byte, place int64) {
 // goes through them. It gives the members of those headers, and what
 // stopped the reading when that was not the end the end record counts to:
 // a header the file ends in, or a signature that is no header's before or
-// after the count is reached. An error is archive/zip's, of headers it
-// still refuses.
+// after the count is reached. The header the file ends in the comment of
+// is the last one read, and its member is one of them. An error is
+// archive/zip's, of headers it still refuses.
 func (e ending) salvage(file io.ReaderAt, found located) (*zip.Reader, fault, error) {
-	var (
-		count  uint64
-		places []int64
-	)
+	var count uint64
 
+	view := mended{file: file}
 	end, how := found.at, noHeader
 
-	for !e.empty() {
+	for !e.empty() && how != cutComment {
 		fixed, length, read := header(file, end)
-		if how = read; how != wholeHeader {
+		if how = read; how == noHeader || how == cutHeader {
 			break
 		}
 
 		if wide(fixed) {
-			places = append(places, end)
+			view.wide = append(view.wide, end)
+		}
+
+		if how == cutComment {
+			// #nosec G115 -- less than the sixteen bits the header gives its comment
+			view.last, view.held = end, binary.LittleEndian.AppendUint16(nil, uint16(length-uncommented(fixed)))
 		}
 
 		count++
@@ -280,11 +311,11 @@ func (e ending) salvage(file io.ReaderAt, found located) (*zip.Reader, fault, er
 	}
 
 	stopped := e.ended(file, count, end)
-	if how == cutHeader {
-		stopped = fault{status: ExitEnd, number: count + 1}
+	if how == cutHeader || how == cutComment {
+		stopped = fault{status: ExitEnd, number: count + 1, comment: how == cutComment}
 	}
 
-	view := mended{file: file, cut: end, wide: places}
+	view.cut = end
 
 	// #nosec G115 -- a length in the file and two places in it: none is negative
 	length, offset, place := uint64(end-found.at), uint64(found.at-found.shift), uint64(end)

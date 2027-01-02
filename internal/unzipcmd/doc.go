@@ -100,6 +100,10 @@
 // Info-ZIP, testing or extracting, numbers it among the members it works
 // on. A header the file ends in is status 51 and no word, where Info-ZIP,
 // unless it lists, names the member before as the one with a bad name.
+// A header the file ends in the comment of is read, as Info-ZIP reads it:
+// its member is worked on as those before it are, a listing displays what
+// the file has of the comment with no line feed added, and the status is
+// 51 after it.
 // An archive whose end record counts no header, in a directory of no
 // length, is empty wherever the record puts that directory; Info-ZIP takes
 // it for empty at offset 0 alone, and elsewhere does not find it.

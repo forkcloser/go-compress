@@ -733,7 +733,7 @@ func (a *archive) number() {
 // headers is the members with the numbers their headers in the central
 // directory have, read header by header from where the directory was
 // found, in the order archive/zip gives the members in. It ends where a
-// header does not read.
+// header does not read: one the file ends in the comment of does.
 func (a *archive) headers() iter.Seq2[*zip.File, numbers] {
 	return func(yield func(*zip.File, numbers) bool) {
 		directory := bufio.NewReader(io.NewSectionReader(a.file, a.found.at, math.MaxInt64-a.found.at))
@@ -748,14 +748,15 @@ func (a *archive) headers() iter.Seq2[*zip.File, numbers] {
 
 			name := int(binary.LittleEndian.Uint16(fixed[28:]))
 			extra := int(binary.LittleEndian.Uint16(fixed[30:]))
-			length := name + extra + int(binary.LittleEndian.Uint16(fixed[32:]))
-			rest = slices.Grow(rest[:0], length)[:length]
+			rest = slices.Grow(rest[:0], name+extra)[:name+extra]
 
 			if _, err := io.ReadFull(directory, rest); err != nil {
 				return
 			}
 
-			if !yield(member, counted(fixed, rest[name:name+extra])) {
+			_, _ = directory.Discard(int(binary.LittleEndian.Uint16(fixed[commentField:])))
+
+			if !yield(member, counted(fixed, rest[name:])) {
 				return
 			}
 		}

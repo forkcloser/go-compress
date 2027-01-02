@@ -143,6 +143,21 @@ func swallowed(sound []byte) []byte {
 	return changed
 }
 
+// overrun is the archive in which a header, counted from 0, says its
+// comment runs some bytes past the end of the file.
+func overrun(header, by int) func([]byte) []byte {
+	return func(sound []byte) []byte {
+		changed := bytes.Clone(sound)
+		at := headersOf(changed)[header]
+		before := 46 + int(binary.LittleEndian.Uint16(changed[at+28:])) +
+			int(binary.LittleEndian.Uint16(changed[at+30:]))
+
+		binary.LittleEndian.PutUint16(changed[at+32:], uint16(len(changed)-at-before+by))
+
+		return changed
+	}
+}
+
 // then is two changes, one after the other.
 func then(first, second func([]byte) []byte) func([]byte) []byte {
 	return func(sound []byte) []byte {
@@ -185,6 +200,10 @@ func damages() []damaged {
 		{"cut", endedAt(20), 2, "", true, unzipcmd.ExitEnd},
 		{"cutname", longNamed, 2, "", true, unzipcmd.ExitEnd},
 		{"swallowed", swallowed, 3, "", true, unzipcmd.ExitEnd},
+		{"overrun", overrun(2, 5), 3, "", true, unzipcmd.ExitEnd},
+		{"overrun1", overrun(2, 1), 3, "", true, unzipcmd.ExitEnd},
+		{"overrunfar", overrun(2, 60000), 3, "", true, unzipcmd.ExitEnd},
+		{"overrunmiddle", overrun(1, 9), 2, "", true, unzipcmd.ExitEnd},
 		{
 			"prefixed", then(unsigned(2), after("JUNKJUNK")), 2,
 			counted(extraBytes, "8 extra bytes") + counted(noHeader, "3"), true, unzipcmd.ExitFormat,
@@ -256,17 +275,30 @@ func (d damaged) expected(t *testing.T, flag, sound, archive string) (stdout, st
 	switch {
 	case flag == "-l" && whole:
 		return named + strings.Join(lines, ""), said
-	case flag == "-l" && d.name == "swallowed":
-		// The comment of its last header is the end record, displayed up to
-		// the record's first NUL byte.
-		return named + strings.Join(lines[:2+d.members], "") + "PK\x05\x06\n", said
 	case flag == "-l":
-		return named + strings.Join(lines[:2+d.members], ""), said
+		return named + strings.Join(lines[:2+d.members], "") + d.comment(), said
 	case whole:
 		return named + strings.Join(lines, ""), said
 	}
 
 	return named + strings.Join(lines[:d.members], "") + "At least one error was detected in " + archive + ".\n", said
+}
+
+// comment is what a listing displays of the comment of the last header
+// read, when that comment runs to the end of the file or past it: what is
+// there, the end record or the header after it, up to its first NUL byte,
+// and a line feed after a comment that is whole.
+func (d damaged) comment() string {
+	switch d.name {
+	case "swallowed":
+		return "PK\x05\x06\n"
+	case "overrun", "overrun1", "overrunfar":
+		return "PK\x05\x06"
+	case "overrunmiddle":
+		return "PK\x01\x02\x14\x03\x14"
+	}
+
+	return ""
 }
 
 // TestContractDamagedDirectory: an archive that has an end record, and a
@@ -280,7 +312,10 @@ func (d damaged) expected(t *testing.T, flag, sound, archive string) (stdout, st
 // of it are worked on, and a listing stops there without its totals; the
 // members are read where the bytes before the archive put them. A header
 // the file ends in is status 51 and no word, and so is a directory that
-// runs to the end of the file. A directory found at its offset as written,
+// runs to the end of the file. A header the file ends in the comment of
+// is read: its member is worked on, a listing displays what the file has
+// of the comment with no line feed added, and the status is 51 after it.
+// A directory found at its offset as written,
 // when its length is wrong, reads whole, by a zip64 end record too. The
 // count of a zip64 end record is all of it: 65536 headers more than there
 // are is a header that is not there, where sixteen bits would count them
@@ -812,6 +847,16 @@ func TestContractDamagedDirectoryAsInfoZIP(t *testing.T) {
 			case "swallowed":
 				runs[tc.name] = [][]string{
 					{"-l", archive}, {"-ql", archive}, {"-t", archive}, {"-qt", archive}, {"-p", archive},
+				}
+			case "overrun", "overrun1", "overrunfar", "overrunmiddle":
+				runs[tc.name] = [][]string{
+					{"-l", archive},
+					{"-ql", archive},
+					{"-l", archive, "m0.txt"},
+					{"-t", archive},
+					{"-qt", archive},
+					{"-p", archive},
+					{"-o", archive, "-d", out},
 				}
 			}
 		default:
