@@ -366,21 +366,21 @@ func (s *stream) Read(buf []byte) (int, error) {
 	return held, err //nolint:wrapcheck // an io.Reader gives the error of what it reads
 }
 
-// content opens a member's data. An encrypted member would read as
-// garbage, so it is refused here, as is one whose method in the central
-// directory has no decompressor: Info-ZIP skips both by that header. A
-// local header that names such a method is an error of the data's first
-// read, once the member's file is made, as it is to Info-ZIP.
+// content opens a member's data. A member whose method in the central
+// directory has no decompressor is refused here, and an encrypted one,
+// which would read as garbage: Info-ZIP skips both by that header, for the
+// method first. A local header that names such a method is an error of the
+// data's first read, once the member's file is made, as it is to Info-ZIP.
 //
 // One member's data is read at a time: the inflater is the archive's, and
 // the next member takes it.
 func (a *archive) content(member *zip.File) (*stream, error) {
-	if member.Flags&encryptedFlag != 0 {
-		return nil, errPassword
-	}
-
 	if !supported(member.Method) {
 		return nil, fmt.Errorf("%w %d", errMethod, member.Method)
+	}
+
+	if member.Flags&encryptedFlag != 0 {
+		return nil, errPassword
 	}
 
 	read, err := a.local(member)

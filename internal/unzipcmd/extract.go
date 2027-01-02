@@ -162,8 +162,16 @@ func (e *extractor) open(name string, file *zip.File) (*stream, bool) {
 	return nil, false
 }
 
-// entry extracts one entry: a directory, a symbolic link, or a file.
+// entry extracts one entry: a directory, a symbolic link, or a file. One
+// skipped for its method is skipped whatever it is and whatever its name:
+// Info-ZIP sets it aside by its header, and looks at nothing else of it.
 func (e *extractor) entry(file *zip.File) {
+	if !supported(file.Method) {
+		_, _ = e.open(file.Name, file)
+
+		return
+	}
+
 	name, ok := e.memberName(file)
 	if !ok {
 		return
