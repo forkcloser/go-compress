@@ -112,6 +112,13 @@
 // names, with no decompressor for it, is Info-ZIP's "unknown compression
 // method" and status 1; extracting, the member's file is left empty.
 //
+// A size the local header leaves to its zip64 field, in a field that ends
+// before it, stays the header's thirty-two ones, after Info-ZIP's warning
+// that the field is corrupt, the first line said of the member, and the
+// status is 1 when nothing higher happens. The field is its own bytes:
+// Info-ZIP reads a size its field has no room for out of the extra field
+// that follows, and has no warning then.
+//
 // A member its local header gives as stored, and of another length than
 // its data has, is read at the data's length after Info-ZIP's two lines
 // for it, and the status is 1, whenever its data is read. The lengths are

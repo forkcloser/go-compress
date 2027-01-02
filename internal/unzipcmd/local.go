@@ -41,6 +41,10 @@ const unequal = "%s:  ucsize %d <> csize %d for STORED entry\n" +
 // own.
 const keyLength = 12
 
+// shortField is Info-ZIP's line for a local header whose zip64 field ends
+// before a length the header leaves to it.
+const shortField = "warning:  extra field (type: 0x0001) corrupt.  Continuing...\n"
+
 // errUnknown is Info-ZIP's words for a member whose local header names a
 // method there is no decompressor for, where the central directory names
 // one there is.
@@ -64,7 +68,8 @@ const window = 1 << 16
 
 // localHeader is what a member's local header says of it: its name, its
 // method, the CRC of its data, how many bytes of the archive hold that
-// data and how many it is once read, and where it begins.
+// data and how many it is once read, and where it begins; and whether its
+// zip64 field ends before a length the header leaves to it.
 type localHeader struct {
 	name   string
 	method uint16
@@ -72,13 +77,16 @@ type localHeader struct {
 	packed uint64
 	plain  uint64
 	data   int64
+	short  bool
 }
 
 // local reads a member's local header, where the central directory puts
 // it. The CRC and the two lengths are the central directory's when the
 // local header's own flags leave them to what follows the data, as
 // Info-ZIP takes them; a length of thirty-two ones is in the header's
-// zip64 field, the data's own first.
+// zip64 field, the data's own first, and stays what it is from the first
+// one that field is too short for. The field is its own bytes: Info-ZIP
+// goes on into those of the field after it.
 func (a *archive) local(member *zip.File) (localHeader, error) {
 	if a.places == nil {
 		a.places = a.locals()
@@ -120,31 +128,45 @@ func (a *archive) local(member *zip.File) (localHeader, error) {
 		return read, nil
 	}
 
-	field := wideField(rest[name:])
-	if read.plain == math.MaxUint32 && len(field) >= 8 {
-		read.plain = binary.LittleEndian.Uint64(field)
-		field = field[8:]
-	}
+	field, found := wideField(rest[name:])
 
-	if read.packed == math.MaxUint32 && len(field) >= 8 {
-		read.packed = binary.LittleEndian.Uint64(field)
+	for _, length := range []*uint64{&read.plain, &read.packed} {
+		if *length != math.MaxUint32 || !found {
+			continue
+		}
+
+		if len(field) < 8 {
+			read.short = true
+
+			break
+		}
+
+		*length, field = binary.LittleEndian.Uint64(field), field[8:]
 	}
 
 	return read, nil
 }
 
 // checked says what Info-ZIP says of a member's local header before it
-// reads the member's data, of its name and then of its lengths, and is the
-// status that earns. Nothing is said of a local header that does not read,
-// or of a member skipped for its method, whose local header Info-ZIP does
-// not read.
+// reads the member's data, of its zip64 field, of its name and then of its
+// lengths, and is the status that earns: a warning for any of the three.
+// Nothing is said of a local header that does not read, or of a member
+// skipped for its method, whose local header Info-ZIP does not read.
 func (a *archive) checked(member *zip.File, out io.Writer) int {
 	read, err := a.local(member)
 	if err != nil || !supported(member.Method) {
 		return ExitOK
 	}
 
-	return worse(named(member, read, out), sized(member, read, out))
+	status := ExitOK
+
+	if read.short {
+		fmt.Fprint(out, shortField)
+
+		status = ExitWarning
+	}
+
+	return worse(status, worse(named(member, read, out), sized(member, read, out)))
 }
 
 // named says Info-ZIP's two lines when a member's local header gives it
@@ -325,7 +347,7 @@ func offset64(fixed, extra []byte) (int64, bool) {
 		return int64(offset), true
 	}
 
-	field := wideField(extra)
+	field, _ := wideField(extra)
 
 	// The sizes come first, each when its thirty-two bits are all ones.
 	for _, at := range []int{24, 20} {
@@ -347,8 +369,8 @@ func offset64(fixed, extra []byte) (int64, bool) {
 }
 
 // wideField is what the first zip64 field among a header's extra ones
-// holds, or nothing.
-func wideField(extra []byte) []byte {
+// holds, and whether there is one: it may hold nothing.
+func wideField(extra []byte) ([]byte, bool) {
 	for len(extra) >= 4 {
 		tag, size := binary.LittleEndian.Uint16(extra), int(binary.LittleEndian.Uint16(extra[2:]))
 		if size > len(extra)-4 {
@@ -356,11 +378,11 @@ func wideField(extra []byte) []byte {
 		}
 
 		if tag == zip64Field {
-			return extra[4 : 4+size]
+			return extra[4 : 4+size], true
 		}
 
 		extra = extra[4+size:]
 	}
 
-	return nil
+	return nil, false
 }
