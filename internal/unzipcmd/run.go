@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"slices"
-	"strings"
 )
 
 // Exit statuses, Info-ZIP's.
@@ -136,22 +134,61 @@ func work(opts *options, stdout, stderr io.Writer) int {
 	}
 }
 
-// open finds the archive, under its name or with ".zip" added as Info-ZIP
-// tries, and announces it unless quiet. A missing or unreadable archive is
-// Info-ZIP's status 9.
-func open(archive string, stdout, stderr io.Writer, quiet bool) (string, *zip.ReadCloser, int) {
-	name := archive
+// noArchiveIn is what Info-ZIP says of a file it finds no archive in.
+const noArchiveIn = "  End-of-central-directory signature not found.  Either this file is not\n" +
+	"  a zipfile, or it constitutes one disk of a multi-part archive.  In the\n" +
+	"  latter case the central directory and zipfile comment will be found on\n" +
+	"  the last disk(s) of this archive.\n"
 
-	reader, err := openReader(name)
-	if errors.Is(err, fs.ErrNotExist) && !strings.HasSuffix(strings.ToLower(name), ".zip") {
-		name += ".zip"
-		reader, err = openReader(name)
+// open finds the archive as Info-ZIP does: under its name, then with ".zip"
+// added, then with ".ZIP". With none found the status is the last name's
+// when something was said of it, and otherwise 9 after one closing line.
+func open(archive string, stdout, stderr io.Writer, quiet bool) (string, *zip.ReadCloser, int) {
+	suffixes := []string{"", ".zip", ".ZIP"}
+	noArchive := false
+
+	for index, suffix := range suffixes {
+		name := archive + suffix
+
+		reader, status := try(name, stdout, stderr, quiet)
+		if reader != nil {
+			return name, reader, ExitOK
+		}
+
+		if status != ExitOK && index == len(suffixes)-1 {
+			return "", nil, status
+		}
+
+		noArchive = noArchive || status == ExitError
 	}
 
-	if errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(stderr, "unzip:  cannot find or open %s, %s.zip or %s.ZIP.\n", archive, archive, archive)
+	if noArchive {
+		fmt.Fprintf(stderr, "unzip:  cannot find zipfile directory in one of %[1]s or\n"+
+			"        %[1]s.zip, and cannot find %[1]s.ZIP, period.\n", archive)
+	} else {
+		fmt.Fprintf(stderr, "unzip:  cannot find or open %[1]s, %[1]s.zip or %[1]s.ZIP.\n", archive)
+	}
 
-		return "", nil, ExitArchive
+	return "", nil, ExitArchive
+}
+
+// try opens the archive under one name, announced unless quiet. A name that
+// is no file is status 0 with nothing said; a file that cannot be opened is
+// 9, and one that holds no archive 2, each with what is wrong with it.
+func try(name string, stdout, stderr io.Writer, quiet bool) (*zip.ReadCloser, int) {
+	if info, err := os.Stat(name); err != nil || info.IsDir() {
+		return nil, ExitOK
+	}
+
+	reader, err := openReader(name)
+	if err != nil && !errors.Is(err, zip.ErrFormat) {
+		fmt.Fprintf(stderr, "error:  cannot open zipfile [ %s ]\n        %v\n", name, reason(err))
+
+		return nil, ExitArchive
+	}
+
+	if !quiet {
+		fmt.Fprintf(stdout, "Archive:  %s\n", name)
 	}
 
 	if err != nil {
@@ -159,22 +196,14 @@ func open(archive string, stdout, stderr io.Writer, quiet bool) (string, *zip.Re
 		// on the stream a pipe keeps for the members.
 		if quiet {
 			fmt.Fprintf(stderr, "[%s]\n", name)
-		} else {
-			fmt.Fprintf(stdout, "Archive:  %s\n", name)
 		}
 
-		fmt.Fprintf(stderr, "  End-of-central-directory signature not found.  Either this file is not\n"+
-			"  a zipfile, or it constitutes one disk of a multi-part archive.\n"+
-			"unzip:  cannot find zipfile directory in %s (%v).\n", name, err)
+		fmt.Fprint(stderr, noArchiveIn)
 
-		return "", nil, ExitArchive
+		return nil, ExitError
 	}
 
-	if !quiet {
-		fmt.Fprintf(stdout, "Archive:  %s\n", name)
-	}
-
-	return name, reader, ExitOK
+	return reader, ExitOK
 }
 
 // openReader is zip.OpenReader. A name archive/zip calls insecure, when the

@@ -4,7 +4,10 @@
 // them: a word after it is a member's name, or an exclude after -x,
 // whatever it begins with, but for the directory -d gives when none was
 // given yet. A name that follows that directory still belongs to the list
-// it stands in, where Info-ZIP drops it without a word.
+// it stands in, where Info-ZIP drops it without a word. The archive is
+// looked for as Info-ZIP looks: under its name, then with ".zip" added,
+// then with ".ZIP", a directory passed over, and a file that holds no
+// archive once that is said of it.
 //
 // unzip [-options] archive[.zip] [member ...] [-x member ...] [-d dir]:
 // extracts the archive, or the members named, under dir or the current
@@ -33,15 +36,16 @@
 //
 // Exit status is Info-ZIP's: 0, 1 after a warning (an entry skipped, an
 // archive without a member, which is that warning and nothing more), 2 when
-// an entry is damaged, 5 when one is encrypted, 9 when the archive cannot be
-// found or read, 10 for a usage error, 11 when a member pattern matched
-// nothing or the patterns and excludes left no member to work on, 81 when an
-// entry's method is not supported. An exclude that took no member is
-// cautioned of, as a member pattern that matched nothing is, and changes
-// no status; a listing says nothing of either. Diagnostics go to standard
-// error, but under -t: what is wrong with the command line or the archive,
-// and what the test finds, its cautions included, goes to standard output
-// with the rest of its lines, as Info-ZIP's does.
+// an entry is damaged or the last name tried holds no archive, 5 when an
+// entry is encrypted, 9 when the archive cannot be found or read otherwise,
+// 10 for a usage error, 11 when a member pattern matched nothing or the
+// patterns and excludes left no member to work on, 81 when an entry's
+// method is not supported. An exclude that took no member is cautioned of,
+// as a member pattern that matched nothing is, and changes no status; a
+// listing says nothing of either. Diagnostics go to standard error, but
+// under -t: what is wrong with the command line or the archive, and what
+// the test finds, its cautions included, goes to standard output with
+// the rest of its lines, as Info-ZIP's does.
 //
 // Times are Info-ZIP's too: an entry that carries a universal time is
 // listed, and dated when extracted, at that instant in the local zone; one
