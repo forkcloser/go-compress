@@ -152,15 +152,13 @@ func members(opts *options, name string, found *archive, stdout, stderr io.Write
 	case opts.list && stopped.status != ExitOK:
 		// A listing ends where its directory does: no totals, and the
 		// status of what stopped it, whatever the patterns left.
-		list(files, stdout, opts.quieter, false)
+		found.list(files, stdout, stderr, opts.quieter, false)
 		stopped.say(stderr)
 
 		return stopped.status
 	case opts.list:
 		// A listing says nothing of a pattern.
-		list(files, stdout, opts.quieter, true)
-
-		return stopped.noted(stderr, "", left)
+		return stopped.noted(stderr, "", worse(found.list(files, stdout, stderr, opts.quieter, true), left))
 	default:
 		return stopped.noted(stderr, report, cautions(stderr, missed,
 			worse(worse(extract(opts, files, found, stdout, stderr), left), stopped.status)))
@@ -279,7 +277,7 @@ func extract(opts *options, files []*zip.File, found *archive, stdout, stderr io
 
 	run := &extractor{opts: opts, found: found, root: root, stdout: stdout, stderr: stderr}
 
-	for file := range found.read(found.fault.through(files, stderr, found.aside), stderr, &run.status) {
+	for file := range found.read(found.through(files, stderr, &run.status), stderr, &run.status) {
 		run.entry(file)
 	}
 

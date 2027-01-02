@@ -180,6 +180,18 @@
 // Info-ZIP reads a size its field has no room for out of the extra field
 // that follows, and has no warning then.
 //
+// A header of the central directory is read the same way: a number it
+// leaves to its zip64 field, in a field that ends before it, stays what
+// the header has, as it does where there is no such field, and the archive
+// is read all the same. The numbers are the member's length, that of its
+// data, the offset of its local header and the disk it begins on, in that
+// order, and those the field has room for are read. The warning is said
+// once for each such header where Info-ZIP reads it, whether its member
+// was asked for or not: with the headers of its block of 16384 members,
+// before any of them is worked on, and listing, before its member's line.
+// The status is 1 when nothing higher happens; a member whose offset
+// stayed the ones is not found, which is status 3.
+//
 // A member its local header gives as stored, and of another length than
 // its data has, is read at the data's length after Info-ZIP's two lines
 // for it, and the status is 1, whenever its data is read. The lengths are
