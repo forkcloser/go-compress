@@ -334,7 +334,21 @@ func open(name string) (*archive, error) {
 		}
 	}
 
+	found.terminate()
+
 	return found, nil
+}
+
+// terminate ends each member's name at its first NUL byte, where a name
+// ends to Info-ZIP: in what is listed, matched and created alike.
+func (a *archive) terminate() {
+	if a.Reader == nil {
+		return
+	}
+
+	for _, member := range a.File {
+		member.Name, _, _ = strings.Cut(member.Name, "\x00")
+	}
 }
 
 // refused reports whether an error of archive/zip is of what the file
