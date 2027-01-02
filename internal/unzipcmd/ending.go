@@ -42,11 +42,35 @@ const (
 // one. A zip64 end record is elsewhere when it was found before its
 // locator, and not where the locator says; it is needed when it gives what
 // the plain end record leaves to it. The archive is parted when its end
-// record is of another disk than the first.
+// record is of another disk than the first. The record covers another when
+// the signature of one follows it, in its comment: archive/zip reads that
+// one.
 type ending struct {
-	at, offset, size                 int64
-	count                            uint64
-	zip64, elsewhere, needed, parted bool
+	at, offset, size                         int64
+	count                                    uint64
+	zip64, elsewhere, needed, parted, covers bool
+}
+
+// How much the record at a signature is the archive's end record: it is the
+// last of the file; its comment ends where the file ends; and, besides, it
+// begins where the directory it describes ends.
+const (
+	trailing = iota + 1
+	closing
+	settled
+)
+
+// standing is how much a record that read so is the archive's end record,
+// by what its comment lacks to end where the file ends, or has too much.
+func standing(end ending, off int, err error) int {
+	switch {
+	case off != 0 || err != nil:
+		return trailing
+	case end.at == end.offset+end.size:
+		return settled
+	}
+
+	return closing
 }
 
 // What the end of a file lacks, which makes it no archive: an end record,
@@ -57,9 +81,13 @@ var (
 )
 
 // readEnding is the end record of a file of that length, or what the file
-// lacks: the last signature in the end of the file, when the comment its
-// record says it has fits in the file; then the zip64 record a locator
-// before it leads to.
+// lacks. A comment can hold the signature of an end record: of the
+// signatures in the end of the file, the record is at the last one that
+// begins where its directory ends and whose comment ends where the file
+// ends, which a sound archive has; without one, at the last whose comment
+// ends where the file ends; without one, at the last, when the comment its
+// record says it has fits in the file. Info-ZIP and archive/zip take the
+// last, and read out of its comment an archive that has one there.
 func readEnding(file io.ReaderAt, length int64) (ending, error) {
 	span := min(searched, length)
 	tail := make([]byte, span)
@@ -68,25 +96,45 @@ func readEnding(file io.ReaderAt, length int64) (ending, error) {
 		return ending{}, errNoEnd
 	}
 
-	index := len(tail) - endLength
-	for index >= 0 && string(tail[index:index+4]) != endSignature {
-		index--
+	found, lacking, best := ending{}, errNoEnd, 0
+
+	for index := len(tail) - endLength; index >= 0 && best < settled; index-- {
+		if string(tail[index:index+4]) != endSignature {
+			continue
+		}
+
+		// What the comment lacks to end where the file ends, or has too much.
+		off := len(tail) - index - endLength - int(binary.LittleEndian.Uint16(tail[index+20:]))
+		if best != 0 && off != 0 {
+			continue
+		}
+
+		end, err := recorded(file, tail[index:index+endLength], length-span+int64(index))
+		if off < 0 {
+			err = errNoEnd
+		}
+
+		if grade := standing(end, off, err); grade > best {
+			end.covers = best != 0
+			found, lacking, best = end, err, grade
+		}
 	}
 
-	if index < 0 || index+endLength+int(binary.LittleEndian.Uint16(tail[index+20:])) > len(tail) {
-		return ending{}, errNoEnd
-	}
+	return found, lacking
+}
 
-	record := tail[index:]
+// recorded is the ending a plain end record at a place in the file gives,
+// with the zip64 record a locator before it leads to.
+func recorded(file io.ReaderAt, record []byte, place int64) (ending, error) {
 	end := ending{
-		at:     length - span + int64(index),
+		at:     place,
 		count:  uint64(binary.LittleEndian.Uint16(record[10:])),
 		size:   int64(binary.LittleEndian.Uint32(record[12:])),
 		offset: int64(binary.LittleEndian.Uint32(record[16:])),
 		parted: binary.LittleEndian.Uint16(record[4:]) != 0,
 	}
 
-	return end.wide(file, record[:endLength])
+	return end.wide(file, record)
 }
 
 // wide is the ending the zip64 end record gives, when a locator of one disk
