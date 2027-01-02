@@ -247,11 +247,11 @@ func (a *archive) read(members iter.Seq[*zip.File], out io.Writer, status *int) 
 // line Info-ZIP has for it, and the end of the member: its data is not
 // looked for, whatever the member is. Of one that reads, the lines are for
 // its zip64 field, its name and then its lengths, a warning for any of the
-// three. Nothing is said of a member skipped for its method, whose local
-// header Info-ZIP does not read, and which it does not count: the number in
-// a line is the member's among the others.
+// three. Nothing is said of a member set aside by its central header, whose
+// local header Info-ZIP does not read, and which it does not count: the
+// number in a line is the member's among the others.
 func (a *archive) checked(member *zip.File, out io.Writer) (status int, readable bool) {
-	if !supported(member.Method) {
+	if aside(member) != nil {
 		return ExitOK, true
 	}
 
@@ -327,6 +327,26 @@ func supported(method uint16) bool {
 	return method == zip.Store || method == zip.Deflate
 }
 
+// aside is why Info-ZIP sets a member aside by its central header alone,
+// and nil for a member it works on: the version of the format the member
+// needs, which Info-ZIP looks at first, or its method.
+func aside(member *zip.File) error {
+	needed, can, system := member.ReaderVersion&versionByte, uint16(canDo), "PK"
+	if member.ReaderVersion>>8 == vmsHost {
+		can, system = canDoVMS, "VMS"
+	}
+
+	if needed > can {
+		return versionError{needed: needed, can: can, system: system}
+	}
+
+	if !supported(member.Method) {
+		return methodError(member.Method)
+	}
+
+	return nil
+}
+
 // inflater is a flate reader, which takes the next stream to inflate.
 type inflater interface {
 	io.Reader
@@ -366,17 +386,17 @@ func (s *stream) Read(buf []byte) (int, error) {
 	return held, err //nolint:wrapcheck // an io.Reader gives the error of what it reads
 }
 
-// content opens a member's data. A member whose method in the central
-// directory has no decompressor is refused here, and an encrypted one,
-// which would read as garbage: Info-ZIP skips both by that header, for the
-// method first. A local header that names such a method is an error of the
-// data's first read, once the member's file is made, as it is to Info-ZIP.
+// content opens a member's data. A member set aside by its central header
+// is refused here, and an encrypted one, which would read as garbage:
+// Info-ZIP skips both by that header, and sets aside first. A local header
+// that names a method with no decompressor is an error of the data's first
+// read, once the member's file is made, as it is to Info-ZIP.
 //
 // One member's data is read at a time: the inflater is the archive's, and
 // the next member takes it.
 func (a *archive) content(member *zip.File) (*stream, error) {
-	if !supported(member.Method) {
-		return nil, methodError(member.Method)
+	if err := aside(member); err != nil {
+		return nil, err
 	}
 
 	if member.Flags&encryptedFlag != 0 {

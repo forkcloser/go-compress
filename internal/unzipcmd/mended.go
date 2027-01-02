@@ -128,17 +128,17 @@ func (f fault) through(files []*zip.File, out io.Writer) iter.Seq[*zip.File] {
 // inBlocks is the members in the order Info-ZIP comes to them, and how many
 // of them come before it says what stops the directory. It reads the
 // headers of a block first, and sets aside there a member it skips for its
-// method; then it works on the others. So the members skipped come before
-// the others of their block, and what stops the directory after them, in
-// the block it stops in: one of no member when the block before it is
-// full.
+// version or its method; then it works on the others. So the members
+// skipped come before the others of their block, and what stops the
+// directory after them, in the block it stops in: one of no member when
+// the block before it is full.
 func inBlocks(files []*zip.File) (ordered []*zip.File, before int) {
 	ordered = make([]*zip.File, 0, len(files))
 
 	for {
 		read, kept := 0, 0
 		for ; read < len(files) && kept < block; read++ {
-			if supported(files[read].Method) {
+			if aside(files[read]) == nil {
 				kept++
 			}
 		}
@@ -147,7 +147,7 @@ func inBlocks(files []*zip.File) (ordered []*zip.File, before int) {
 		ordered = append(ordered, files[:read]...)
 
 		slices.SortStableFunc(ordered[len(ordered)-read:], func(one, other *zip.File) int {
-			switch worked, too := supported(one.Method), supported(other.Method); {
+			switch worked, too := aside(one) == nil, aside(other) == nil; {
 			case worked == too:
 				return 0
 			case too:

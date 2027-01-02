@@ -26,7 +26,7 @@ const (
 
 // worse is the status a run ends with out of two, as Info-ZIP settles it:
 // an error by its value, over a pattern that matched nothing, over an entry
-// skipped for its method, over a warning.
+// set aside, over a warning.
 func worse(one, other int) int {
 	severity := []int{
 		ExitOK, ExitWarning, ExitUnsupported, ExitNoMatch, ExitError, ExitFormat, ExitPassword, ExitDisk, ExitEnd,

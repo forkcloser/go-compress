@@ -50,11 +50,41 @@ const (
 	lastByte   = 0xff
 )
 
-// The entries Info-ZIP skips rather than fails, in its words.
+// The entries Info-ZIP skips rather than fails: one whose password it
+// cannot get, in its words, and one it sets aside by its central header,
+// which a versionError or a methodError words.
 var (
 	errPassword = errors.New("unable to get password")
-	errMethod   = errors.New("unsupported compression method")
+	errAside    = errors.New("set aside")
 )
+
+// The versions of the format Info-ZIP can extract, ten times each: 4.5,
+// and 4.2 of a member that says it needs VMS to extract. The version a
+// member needs is the first byte of two, and the system the second.
+const (
+	canDo       = 45
+	canDoVMS    = 42
+	vmsHost     = 2
+	versionByte = 0xff
+)
+
+// versionError is the version of the format a member needs to extract,
+// later than the one Info-ZIP can do, in Info-ZIP's words.
+type versionError struct {
+	needed, can uint16
+	system      string
+}
+
+func (v versionError) Error() string {
+	const tenth = 10
+
+	return fmt.Sprintf("need %s compat. v%d.%d (can do v%d.%d)",
+		v.system, v.needed/tenth, v.needed%tenth, v.can/tenth, v.can%tenth)
+}
+
+func (versionError) Is(target error) bool {
+	return target == errAside
+}
 
 // methodError is a method there is no decompressor for, in Info-ZIP's
 // words for one it has none for: by its name when it knows the method, by
@@ -66,11 +96,11 @@ func (m methodError) Error() string {
 		return "`" + name + "' method not supported"
 	}
 
-	return fmt.Sprintf("%v %d", errMethod, uint16(m))
+	return fmt.Sprintf("unsupported compression method %d", uint16(m))
 }
 
 func (methodError) Is(target error) bool {
-	return target == errMethod
+	return target == errAside
 }
 
 // methodName is what Info-ZIP calls a method it knows, and nothing for any
@@ -215,10 +245,10 @@ func (e *extractor) open(name string, file *zip.File) (*stream, bool) {
 }
 
 // entry extracts one entry: a directory, a symbolic link, or a file. One
-// skipped for its method is skipped whatever it is and whatever its name:
-// Info-ZIP sets it aside by its header, and looks at nothing else of it.
+// set aside is skipped whatever it is and whatever its name: Info-ZIP sets
+// it aside by its header, and looks at nothing else of it.
 func (e *extractor) entry(file *zip.File) {
-	if !supported(file.Method) {
+	if aside(file) != nil {
 		_, _ = e.open(file.Name, file)
 
 		return
@@ -607,14 +637,15 @@ func (e *extractor) damaged(name string, method uint16, mismatch error) {
 
 // skipped writes Info-ZIP's line for an entry it skips, under the name the
 // archive has for it, and is the status that leaves the run with: none for
-// any other error. Quiet drops the line for a method, never the password's.
+// any other error. Quiet drops the line of an entry set aside, never the
+// password's.
 func skipped(out io.Writer, name string, err error, quiet bool) int {
 	switch {
 	case errors.Is(err, errPassword):
 		fmt.Fprintf(out, "%11s: %-22s  %v\n", "skipping", name, err)
 
 		return ExitPassword
-	case errors.Is(err, errMethod):
+	case errors.Is(err, errAside):
 		if !quiet {
 			fmt.Fprintf(out, "%11s: %-22s  %v\n", "skipping", name, err)
 		}

@@ -84,16 +84,27 @@
 // left alone and reported, where Info-ZIP would ask; with both, -n is the
 // one and -o is ignored, with Info-ZIP's caution, as is a -d given with -l,
 // -t or -p, which extract nothing. An entry that cannot be
-// read at all, its data encrypted (there is no password to ask for) or its
-// method one there is no decompressor for, is skipped before anything in
-// its place is touched.
+// read at all, its data encrypted (there is no password to ask for), its
+// method one there is no decompressor for or its version of the format a
+// later one than is read, is skipped before anything in its place is
+// touched.
 //
-// A member skipped for its method is set aside where Info-ZIP sets it
-// aside, as it reads the headers of the central directory and before it
-// works on a member: its line comes before those of the other members,
-// wherever it stands among them. It is skipped by its header alone,
-// whatever it is: a directory is not made, nothing is said of its name,
-// and one that is encrypted too is skipped for its method. Info-ZIP reads
+// A member whose central header says it needs a later version of the
+// format to extract than 4.5 is skipped as Info-ZIP skips it, "need PK
+// compat. v6.3 (can do v4.5)", and counted with those skipped for their
+// method, status 81. So is one that needs VMS, in the second byte of that
+// version, and a later version than 4.2: "need VMS compat. v4.3 (can do
+// v4.2)". The version is looked at before the method, and the local
+// header's is not looked at. Before it extracts a member that needs VMS and
+// no later version, or writes it under -p, Info-ZIP asks, unless it is told
+// to replace files; this command asks nothing and extracts it.
+//
+// A member skipped for its version or its method is set aside where
+// Info-ZIP sets it aside, as it reads the headers of the central directory
+// and before it works on a member: its line comes before those of the
+// other members, wherever it stands among them. It is skipped by its
+// header alone, whatever it is: a directory is not made, nothing is said
+// of its name, and one that is encrypted too is set aside. Info-ZIP reads
 // headers until it has 16384 members to work on, works on those, and goes
 // on: in a larger archive the lines come before the members of each such
 // block. The line names the method as Info-ZIP names those it knows,
@@ -113,8 +124,8 @@
 // lines for it and with status 1, whenever its data is read: tested,
 // written by -p or extracted, quiet or not. The two are compared up to
 // their first NUL byte. Nothing is said of a local header that has no
-// name, or of a member skipped for its method, whose local header Info-ZIP
-// does not read.
+// name, or of a member set aside, whose local header Info-ZIP does not
+// read.
 //
 // A member whose local header does not read is not worked on, after
 // Info-ZIP's line for it, the only one for the member. Where the header is
