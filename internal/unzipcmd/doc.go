@@ -103,7 +103,11 @@
 // A header the file ends in the comment of is read, as Info-ZIP reads it:
 // its member is worked on as those before it are, a listing displays what
 // the file has of the comment with no line feed added, and the status is
-// 51 after it.
+// 51 after it. A header the file ends in the extra field of has a name
+// and no member: Info-ZIP's "NAME:  bad extra field length (central)" is
+// said, unless the archive is listed, and the status is 2, or 51 when the
+// file has nothing of the field. Where the header has no name the line
+// has none; Info-ZIP's has the name of the header before.
 // An archive whose end record counts no header, in a directory of no
 // length, is empty wherever the record puts that directory; Info-ZIP takes
 // it for empty at offset 0 alone, and elsewhere does not find it.

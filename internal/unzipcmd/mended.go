@@ -11,6 +11,7 @@ import (
 	"iter"
 	"math"
 	"slices"
+	"strings"
 )
 
 // How the header at a place in a central directory reads.
@@ -19,6 +20,7 @@ const (
 	noHeader           // the signature is not a header's
 	cutHeader          // the file ends in it
 	cutComment         // the file ends in its comment, or right before it
+	cutField           // the file ends in its extra field, or right before it
 )
 
 // block is how many members Info-ZIP reads the headers of before it works
@@ -27,11 +29,13 @@ const (
 const block = 16384
 
 // header is how the header at a place in the file reads, with its fixed
-// part, as much as the file has of it, and how long it is when it is whole: its signature, its fixed part,
-// then the name, the extra field and the comment it says follow. Where the
-// file has ended the header is cut; where it ends within the signature
-// there is no header. A header the file ends in the comment of is as long
-// as the file has it: Info-ZIP has read all it works on its member by.
+// part, as much as the file has of it, and how long it is when it is
+// whole: its signature, its fixed part, then the name, the extra field and
+// the comment it says follow. Where the file has ended the header is cut;
+// where it ends within the signature there is no header. A header the file
+// ends in the comment of is as long as the file has it: Info-ZIP has read
+// all it works on its member by. So is one the file ends in the extra
+// field of, whose name Info-ZIP has read.
 func header(file io.ReaderAt, place int64) (fixed []byte, length int64, how int) {
 	fixed = make([]byte, headerLength)
 	held, _ := file.ReadAt(fixed, place)
@@ -52,7 +56,15 @@ func header(file io.ReaderAt, place int64) (fixed []byte, length int64, how int)
 	}
 
 	if _, err := file.ReadAt(make([]byte, 1), place+before-1); err != nil {
-		return fixed, 0, cutHeader
+		named := headerLength + int64(binary.LittleEndian.Uint16(fixed[nameField:]))
+
+		if _, err := file.ReadAt(make([]byte, 1), place+named-1); err != nil {
+			return fixed, 0, cutHeader
+		}
+
+		held, _ = file.ReadAt(make([]byte, before-named), place+named)
+
+		return fixed, named + int64(held), cutField
 	}
 
 	held, _ = file.ReadAt(make([]byte, comment), place+before)
@@ -63,7 +75,8 @@ func header(file io.ReaderAt, place int64) (fixed []byte, length int64, how int)
 // uncommented is how long a header is before its comment: its fixed part,
 // its name and its extra field.
 func uncommented(fixed []byte) int64 {
-	return headerLength + int64(binary.LittleEndian.Uint16(fixed[28:])) + int64(binary.LittleEndian.Uint16(fixed[30:]))
+	return headerLength + int64(binary.LittleEndian.Uint16(fixed[nameField:])) +
+		int64(binary.LittleEndian.Uint16(fixed[nameField+2:]))
 }
 
 // headed reports whether a whole header of the central directory is at a
@@ -87,12 +100,34 @@ func signed(file io.ReaderAt, place int64) bool {
 // the number of the header that does not read, the first being 1. A
 // directory that nothing stops is unended when no end record follows it.
 // One the file ends in the comment of a header stops after that header,
-// whose member is worked on.
+// whose member is worked on. One the file ends in the extra field of a
+// header stops at that header, which has a name and no member.
 type fault struct {
 	status  int
 	number  uint64
 	unended bool
 	comment bool
+	field   bool
+	name    string
+}
+
+// unfielded is what stops a directory at a header the file ends in the
+// extra field of, by the header's fixed part and the length the file has
+// of it: an error when the file has some of the field, and the status of a
+// file that ends too soon when it has none, as Info-ZIP tells them apart.
+// Its name ends at its first NUL, as Info-ZIP's does.
+func unfielded(file io.ReaderAt, place int64, fixed []byte, length int64) fault {
+	name := make([]byte, binary.LittleEndian.Uint16(fixed[nameField:]))
+	_, _ = file.ReadAt(name, place+headerLength)
+
+	status := ExitEnd
+	if length > headerLength+int64(len(name)) {
+		status = ExitError
+	}
+
+	named, _, _ := strings.Cut(string(name), "\x00")
+
+	return fault{status: status, field: true, name: named}
 }
 
 // endNote is Info-ZIP's note for a directory that no end record follows.
@@ -111,12 +146,16 @@ func (f fault) noted(out io.Writer, added string, status int) int {
 	return worse(status, ExitWarning)
 }
 
-// say writes Info-ZIP's words for a header whose signature is not there. A
-// header the file ends in has none: Info-ZIP's then name whatever it read
-// last.
-func (f fault) say(out io.Writer) {
-	if f.status == ExitFormat {
+// say writes Info-ZIP's words for a header whose signature is not there,
+// and for one the file ends in the extra field of, by its name, which
+// Info-ZIP does not say when it lists. A header the file ends in before
+// that has none: Info-ZIP's then name whatever it read last.
+func (f fault) say(out io.Writer, listing bool) {
+	switch {
+	case f.status == ExitFormat:
 		fmt.Fprintf(out, "error:  expected central file header signature not found (file #%d).\n%s", f.number, report)
+	case f.field && !listing:
+		fmt.Fprintf(out, "%s:  bad extra field length (central)\n", f.name)
 	}
 }
 
@@ -140,7 +179,7 @@ func (a *archive) through(files []*zip.File, out io.Writer, status *int) iter.Se
 			}
 
 			if last = len(kept) < block; last {
-				a.fault.say(out)
+				a.fault.say(out, false)
 			}
 
 			for _, member := range kept {
@@ -281,19 +320,27 @@ func (m mended) blank(buf []byte, place int64) {
 // where it was found: its headers one by one while they read, as Info-ZIP
 // goes through them. It gives the members of those headers, and what
 // stopped the reading when that was not the end the end record counts to:
-// a header the file ends in, or a signature that is no header's before or
-// after the count is reached. The header the file ends in the comment of
-// is the last one read, and its member is one of them. An error is
-// archive/zip's, of headers it still refuses.
+// a header the file ends in, named when it ends in its extra field, or a
+// signature that is no header's before or after the count is reached. The
+// header the file ends in the comment of is the last one read, and its
+// member is one of them. An error is archive/zip's, of headers it still
+// refuses.
 func (e ending) salvage(file io.ReaderAt, found located) (*zip.Reader, fault, error) {
-	var count uint64
+	var (
+		count uint64
+		field fault
+	)
 
 	view := mended{file: file}
 	end, how := found.at, noHeader
 
 	for !e.empty() && how != cutComment {
 		fixed, length, read := header(file, end)
-		if how = read; how == noHeader || how == cutHeader {
+		if how = read; how == cutField {
+			field = unfielded(file, end, fixed, length)
+		}
+
+		if how != wholeHeader && how != cutComment {
 			break
 		}
 
@@ -311,8 +358,12 @@ func (e ending) salvage(file io.ReaderAt, found located) (*zip.Reader, fault, er
 	}
 
 	stopped := e.ended(file, count, end)
-	if how == cutHeader || how == cutComment {
+
+	switch how {
+	case cutHeader, cutComment:
 		stopped = fault{status: ExitEnd, number: count + 1, comment: how == cutComment}
+	case cutField:
+		stopped = field
 	}
 
 	view.cut = end

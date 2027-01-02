@@ -153,7 +153,7 @@ func members(opts *options, name string, found *archive, stdout, stderr io.Write
 		// A listing ends where its directory does: no totals, and the
 		// status of what stopped it, whatever the patterns left.
 		found.list(opts, files, stdout, stderr, false)
-		stopped.say(stderr)
+		stopped.say(stderr, true)
 
 		return stopped.status
 	case opts.list:

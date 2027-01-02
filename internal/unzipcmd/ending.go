@@ -27,6 +27,7 @@ const (
 	end64Lead     = 12 // the part of a zip64 end record its own length leaves out
 	locatorLength = 20
 	headerLength  = 46
+	nameField     = 28 // where a header gives the length of its name, then of its extra field
 	commentField  = 32 // where a header gives the length of its comment
 
 	// searched is how far from the end of the file an end record is looked
