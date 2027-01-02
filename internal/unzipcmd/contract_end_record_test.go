@@ -237,40 +237,61 @@ func TestContractEndRecordAwayFromItsDirectory(t *testing.T) {
 	sound, changed := displace(t, dir)
 
 	for _, tc := range displacements() {
-		archive := changed[tc.name]
-		said := of(tc.said, "NAME", archive)
+		tc.reads(t, dir, sound, changed[tc.name])
+	}
+}
 
-		for _, flag := range []string{"-l", "-ql"} {
-			status, stdout, stderr := run(t, flag, archive)
-			if status != tc.status || stdout != of(mustRun(t, flag, sound), sound, archive) || stderr != said {
-				t.Errorf("%s: unzip %s: exit %d\nstdout %q\nstderr %q", tc.name, flag, status, stdout, stderr)
-			}
-		}
+// reads checks that the changed archive is listed as the sound one is,
+// after what is said of it, and with its status; and tested, piped and
+// extracted so when its members are read.
+func (d displaced) reads(t *testing.T, dir, sound, archive string) {
+	t.Helper()
 
-		if !tc.members {
-			continue
-		}
+	said := of(d.said, "NAME", archive)
 
-		named := "Archive:  " + archive + "\n"
-		tested := strings.Replace(of(mustRun(t, "-t", sound), sound, archive), named, named+said, 1)
-
-		status, stdout, stderr := run(t, "-t", archive)
-		if status != tc.status || stdout != tested || stderr != "" {
-			t.Errorf("%s: unzip -t: exit %d\nstdout %q\nstderr %q", tc.name, status, stdout, stderr)
-		}
-
-		status, stdout, stderr = run(t, "-p", archive)
-		if status != tc.status || stdout != "alpha\nbravo\n" || stderr != said {
-			t.Errorf("%s: unzip -p: exit %d\nstdout %q\nstderr %q", tc.name, status, stdout, stderr)
-		}
-
-		out := filepath.Join(dir, "out", tc.name)
-
-		status, _, stderr = run(t, "-q", archive, "-d", out)
-		if status != tc.status || stderr != said || readFile(t, filepath.Join(out, "b.txt")) != "bravo\n" {
-			t.Errorf("%s: unzip -q -d: exit %d\nstderr %q", tc.name, status, stderr)
+	for _, flag := range []string{"-l", "-ql"} {
+		status, stdout, stderr := run(t, flag, archive)
+		if status != d.status || stdout != of(mustRun(t, flag, sound), sound, archive) || stderr != said {
+			t.Errorf("%s: unzip %s: exit %d\nstdout %q\nstderr %q", d.name, flag, status, stdout, stderr)
 		}
 	}
+
+	if !d.members {
+		return
+	}
+
+	named := "Archive:  " + archive + "\n"
+	tested := strings.Replace(of(mustRun(t, "-t", sound), sound, archive), named, named+said, 1)
+
+	status, stdout, stderr := run(t, "-t", archive)
+	if status != d.status || stdout != tested || stderr != "" {
+		t.Errorf("%s: unzip -t: exit %d\nstdout %q\nstderr %q", d.name, status, stdout, stderr)
+	}
+
+	status, stdout, stderr = run(t, "-p", archive)
+	if status != d.status || stdout != "alpha\nbravo\n" || stderr != said {
+		t.Errorf("%s: unzip -p: exit %d\nstdout %q\nstderr %q", d.name, status, stdout, stderr)
+	}
+
+	out := filepath.Join(dir, "out", d.name)
+
+	status, _, stderr = run(t, "-q", archive, "-d", out)
+	if status != d.status || stderr != said || readFile(t, filepath.Join(out, "b.txt")) != "bravo\n" {
+		t.Errorf("%s: unzip -q -d: exit %d\nstderr %q", d.name, status, stderr)
+	}
+}
+
+// compared are the runs on the changed archive that are compared with
+// Info-ZIP's: listings, and a test, a pipe and an extraction when its
+// members are read.
+func (d displaced) compared(archive, out string) [][]string {
+	runs := [][]string{{"-l", archive}, {"-ql", archive}}
+
+	if d.members {
+		runs = append(runs, []string{"-t", archive}, []string{"-p", archive}, []string{"-o", archive, "-d", out})
+	}
+
+	return runs
 }
 
 // junkThenEmpty is an archive without a member after eight bytes it does
@@ -381,13 +402,7 @@ func TestContractEndRecordAwayFromItsDirectoryAsInfoZIP(t *testing.T) {
 	}
 
 	for _, tc := range displacements() {
-		archive := changed[tc.name]
-		runs[tc.name] = [][]string{{"-l", archive}, {"-ql", archive}}
-
-		if tc.members {
-			runs[tc.name] = append(runs[tc.name],
-				[]string{"-t", archive}, []string{"-p", archive}, []string{"-o", archive, "-d", out})
-		}
+		runs[tc.name] = tc.compared(changed[tc.name], out)
 	}
 
 	for name, each := range runs {
