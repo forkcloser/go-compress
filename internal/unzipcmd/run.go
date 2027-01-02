@@ -93,14 +93,21 @@ func Run(args []string, stdout, stderr io.Writer, version string) int {
 	return each(opts, stdout, stderr)
 }
 
-// work is the run on one archive, found and announced under name.
-func work(opts *options, name string, reader *zip.ReadCloser, stdout, stderr io.Writer) int {
-	defer func() { _ = reader.Close() }()
+// work is the run on one archive, found and announced under name: what was
+// asked of its members, and the higher of the status that ends with and the
+// one the archive's end record earned.
+func work(opts *options, name string, found *archive, stdout, stderr io.Writer) int {
+	defer func() { _ = found.file.Close() }()
 
+	return max(found.status, members(opts, name, found.File, stdout, stderr))
+}
+
+// members is what was asked of an archive's members.
+func members(opts *options, name string, all []*zip.File, stdout, stderr io.Writer) int {
 	// An archive without a member is Info-ZIP's warning and nothing more,
 	// whatever was asked of it; under -t on standard output, with the rest
 	// of what -t says.
-	if len(reader.File) == 0 {
+	if len(all) == 0 {
 		out := stderr
 		if opts.test {
 			out = stdout
@@ -111,7 +118,7 @@ func work(opts *options, name string, reader *zip.ReadCloser, stdout, stderr io.
 		return ExitWarning
 	}
 
-	files, missed := selectFiles(opts, reader.File)
+	files, missed := selectFiles(opts, all)
 
 	// Members, and none of them left to work on: Info-ZIP's status 11, with
 	// no caution when each pattern did match a member that an exclude took.
@@ -133,18 +140,6 @@ func work(opts *options, name string, reader *zip.ReadCloser, stdout, stderr io.
 	default:
 		return cautions(stderr, missed, worse(extract(opts, files, stdout, stderr), left))
 	}
-}
-
-// openReader is zip.OpenReader. A name archive/zip calls insecure, when the
-// process is set to have them reported, comes with the archive and is no
-// error here: what a name may reach is settled where it is extracted.
-func openReader(name string) (*zip.ReadCloser, error) {
-	reader, err := zip.OpenReader(name)
-	if reader != nil && errors.Is(err, zip.ErrInsecurePath) {
-		return reader, nil
-	}
-
-	return reader, err //nolint:wrapcheck // as OpenReader returns it, for open to word
 }
 
 // selectFiles is the entries to work on: those matching a member pattern

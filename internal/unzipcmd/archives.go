@@ -21,9 +21,18 @@ const noArchiveIn = "  End-of-central-directory signature not found.  Either thi
 	"  latter case the central directory and zipfile comment will be found on\n" +
 	"  the last disk(s) of this archive.\n"
 
+// archive is an archive opened: its members, the file they are read from,
+// and the status its end record earns before any of them is looked at.
+type archive struct {
+	*zip.Reader
+
+	file   *os.File
+	status int
+}
+
 // What a name tried is.
 const (
-	sound     = iota // an archive, opened and announced: the one with a reader
+	sound     = iota // an archive, opened and announced: the one that is given
 	absent           // no file: nothing is said
 	directory        // a directory: nothing is said
 	unopened         // a file that cannot be opened, which is said
@@ -69,13 +78,13 @@ func each(opts *options, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout)
 		}
 
-		reader, kind := try(name, stdout, stderr, quiet)
-		parted = reader != nil
+		found, kind := try(name, stdout, stderr, quiet)
+		parted = found != nil
 		empty = empty || kind == hollow
 
 		switch {
-		case reader != nil:
-			ended := work(opts, name, reader, stdout, stderr)
+		case found != nil:
+			ended := work(opts, name, found, stdout, stderr)
 			count.add(ended)
 			status = max(status, ended)
 		case kind == directory:
@@ -109,8 +118,8 @@ func again(opts *options, name string, empty bool, stdout, stderr io.Writer) (ta
 
 	var count tally
 
-	reader, kind := try(tried, stdout, stderr, quiet)
-	if reader == nil {
+	found, kind := try(tried, stdout, stderr, quiet)
+	if found == nil {
 		if kind == directory {
 			count.directories++
 		}
@@ -118,12 +127,12 @@ func again(opts *options, name string, empty bool, stdout, stderr io.Writer) (ta
 		empty = empty || kind == hollow
 		tried = name + ".ZIP"
 
-		reader, kind = try(tried, stdout, stderr, quiet)
+		found, kind = try(tried, stdout, stderr, quiet)
 	}
 
 	switch {
-	case reader != nil:
-		ended := work(opts, tried, reader, stdout, stderr)
+	case found != nil:
+		ended := work(opts, tried, found, stdout, stderr)
 		count.add(ended)
 
 		return count, ended
@@ -196,8 +205,9 @@ func (t *tally) close(out io.Writer, parted bool) {
 // try opens the archive under one name, announced unless quiet. With none
 // opened it says what the name is: a name that is no file, or is a
 // directory, with nothing said; a file that cannot be opened, or that
-// holds no archive, with what is wrong with it.
-func try(name string, stdout, stderr io.Writer, quiet bool) (*zip.ReadCloser, int) {
+// holds no archive, with what is wrong with it. Of an archive opened it says
+// what Info-ZIP says of an end record that is not where it should be.
+func try(name string, stdout, stderr io.Writer, quiet bool) (*archive, int) {
 	info, err := os.Stat(name)
 	if err != nil {
 		return nil, absent
@@ -207,7 +217,7 @@ func try(name string, stdout, stderr io.Writer, quiet bool) (*zip.ReadCloser, in
 		return nil, directory
 	}
 
-	reader, err := openReader(name)
+	found, end, err := open(name)
 	if err != nil && !errors.Is(err, zip.ErrFormat) {
 		fmt.Fprintf(stderr, "error:  cannot open zipfile [ %s ]\n        %v\n", name, reason(err))
 
@@ -230,7 +240,48 @@ func try(name string, stdout, stderr io.Writer, quiet bool) (*zip.ReadCloser, in
 		return nil, hollow
 	}
 
-	return reader, sound
+	found.status = end.misplaced(stderr, name, found.file)
+
+	return found, sound
+}
+
+// open is the archive in a file, with its end record; the file is closed
+// when it holds none.
+func open(name string) (*archive, ending, error) {
+	file, err := xos.Open(name)
+	if err != nil {
+		return nil, ending{}, err //nolint:wrapcheck // said with the name by the caller, the system's reason alone
+	}
+
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+
+		return nil, ending{}, err //nolint:wrapcheck // said with the name by the caller, the system's reason alone
+	}
+
+	reader, err := newReader(file, info.Size())
+	if err != nil {
+		_ = file.Close()
+
+		return nil, ending{}, err // told apart by the caller: no archive, or a file that does not read
+	}
+
+	end, _ := readEnding(file, info.Size())
+
+	return &archive{Reader: reader, file: file}, end, nil
+}
+
+// newReader is zip.NewReader. A name archive/zip calls insecure, when the
+// process is set to have them reported, comes with the archive and is no
+// error here: what a name may reach is settled where it is extracted.
+func newReader(file io.ReaderAt, size int64) (*zip.Reader, error) {
+	reader, err := zip.NewReader(file, size)
+	if reader != nil && errors.Is(err, zip.ErrInsecurePath) {
+		return reader, nil
+	}
+
+	return reader, err //nolint:wrapcheck // as NewReader returns it, for the caller to word
 }
 
 // wild reports whether Info-ZIP takes the archive's name for a pattern: it

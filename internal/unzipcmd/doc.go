@@ -27,6 +27,14 @@
 // Windows. That build has its own words and status 0 for a pattern that finds
 // no archive: this command looks for it and ends there as it does everywhere.
 //
+// An archive whose end record is not where the central directory it
+// describes ends is read all the same, after Info-ZIP's words for the
+// difference: a warning, and status 1, for bytes before the archive that
+// it does not account for; an error, and status 2, for bytes that are
+// missing, for a directory given no offset, and for one found at its
+// offset as written when bytes are unaccounted for. The run ends with that
+// status when nothing higher happens.
+//
 // unzip [-options] archive[.zip] [member ...] [-x member ...] [-d dir]:
 // extracts the archive, or the members named, under dir or the current
 // directory, through an os.Root so that no entry, however named or linked,

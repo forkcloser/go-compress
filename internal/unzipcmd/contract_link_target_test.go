@@ -10,9 +10,9 @@ import (
 	"github.com/forkcloser/go-compress/internal/unzipcmd"
 )
 
-// tooLong is an archive of a symbolic link whose target is longer than a
+// overlongLink is an archive of a symbolic link whose target is longer than a
 // system takes, between two files.
-func tooLong(t *testing.T, dir string) string {
+func overlongLink(t *testing.T, dir string) string {
 	t.Helper()
 
 	return build(t, filepath.Join(dir, "a.zip"),
@@ -35,7 +35,7 @@ func TestContractLinkTargetTooLong(t *testing.T) {
 
 	dir := t.TempDir()
 	out := filepath.Join(dir, "out")
-	archive := tooLong(t, dir)
+	archive := overlongLink(t, dir)
 
 	said := "symlink error: "
 
@@ -62,7 +62,7 @@ func TestContractLinkTargetTooLongAsInfoZIP(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	archive := tooLong(t, dir)
+	archive := overlongLink(t, dir)
 
 	_, _, want := theirs(t, "-q", archive, "-d", filepath.Join(dir, "theirs"))
 

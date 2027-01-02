@@ -22,10 +22,10 @@ func trio(t *testing.T) string {
 		file("f"), file("g"), file("h"), member{name: "d/", dosOnly: true, when: when}, file("d/i"))
 }
 
-// counted are runs of a test given a pattern or an exclude, and how many
+// testedCounts are runs of a test given a pattern or an exclude, and how many
 // entries each tests: the count is of what was tested, whatever the
 // patterns were, all of the archive included.
-func counted() map[string]int {
+func testedCounts() map[string]int {
 	return map[string]int{
 		"f":      1,
 		"f g":    2,
@@ -59,7 +59,7 @@ func TestContractTestCountsWhatItWasAskedFor(t *testing.T) {
 		t.Errorf("unzip -tq wrote %q, want %q", stdout, whole)
 	}
 
-	for asked, count := range counted() {
+	for asked, count := range testedCounts() {
 		args := append([]string{"-t", archive}, strings.Fields(asked)...)
 
 		files := "files"
@@ -94,7 +94,7 @@ func TestContractInteropTestCount(t *testing.T) {
 	archive := trio(t)
 	asked := []string{""}
 
-	for patterns := range counted() {
+	for patterns := range testedCounts() {
 		asked = append(asked, patterns)
 	}
 
