@@ -37,10 +37,12 @@ const (
 
 // ending is the end record of an archive: where it is, the zip64 one when
 // there is one, where and how long it says the central directory is, and
-// how many headers it counts there.
+// how many headers it counts there: in sixteen bits, unless it is the zip64
+// one.
 type ending struct {
 	at, offset, size int64
 	count            uint64
+	zip64            bool
 }
 
 // readEnding is the end record of a file of that length, and whether there
@@ -115,7 +117,7 @@ func (e ending) wide(file io.ReaderAt, plain []byte) (ending, bool) {
 
 	if !needed {
 		if agrees(plain, record) {
-			e.at = place
+			e.at, e.zip64 = place, true
 		}
 
 		return e, true
@@ -128,7 +130,7 @@ func (e ending) wide(file io.ReaderAt, plain []byte) (ending, bool) {
 
 	return ending{
 		at: place, size: int64(size), offset: int64(offset),
-		count: binary.LittleEndian.Uint64(record[32:]),
+		count: binary.LittleEndian.Uint64(record[32:]), zip64: true,
 	}, true
 }
 
@@ -164,10 +166,26 @@ func agrees(plain, record []byte) bool {
 }
 
 // counts reports whether a number of headers is the count of the end
-// record, in the sixteen bits every end record has: more headers than
-// those hold are counted by their remainder.
+// record: all of the zip64 one's, and otherwise the sixteen bits there are,
+// more headers than those hold being counted by their remainder.
 func (e ending) counts(headers uint64) bool {
+	if e.zip64 {
+		return headers == e.count
+	}
+
 	return headers&math.MaxUint16 == e.count&math.MaxUint16
+}
+
+// miscounted is what stops a directory of that many headers, all of them
+// read, when the end record counts another number: the header there is not,
+// or the one there is. An archive with no directory to look for has none to
+// count.
+func (e ending) miscounted(headers uint64) fault {
+	if e.empty() || e.counts(headers) {
+		return fault{}
+	}
+
+	return fault{status: ExitFormat, number: headers + 1}
 }
 
 // empty reports whether the end record gives the archive no directory to
