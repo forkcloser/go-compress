@@ -106,6 +106,13 @@ func TestContractZip64EndRecordAwayFromItsLocator(t *testing.T) {
 		said := of(tc.said, "NAME", archive)
 		quietly := "[" + archive + "]\n" + said
 
+		// The comment of the end record is displayed whatever its locator
+		// leads to: a record's signature and the low byte of its size,
+		// before the first NUL byte.
+		if tc.name == "pastrecord" {
+			named += "PK\x06\x06,\n"
+		}
+
 		if !tc.members {
 			closing := noneUnder(archive)
 

@@ -253,11 +253,23 @@ func TestContractEndRecordAwayFromItsDirectory(t *testing.T) {
 func (d displaced) reads(t *testing.T, dir, sound, archive string) {
 	t.Helper()
 
-	said := of(d.said, "NAME", archive)
+	d.readsAfter(t, dir, sound, archive, "")
+}
 
-	for _, flag := range []string{"-l", "-ql"} {
+// readsAfter is reads for a changed archive that has a comment, which the
+// sound one has not: what is displayed of it is shown, after the line that
+// names the archive and before anything said of it, unless -q.
+func (d displaced) readsAfter(t *testing.T, dir, sound, archive, shown string) {
+	t.Helper()
+
+	said := of(d.said, "NAME", archive)
+	named := "Archive:  " + archive + "\n"
+
+	for flag, comment := range map[string]string{"-l": shown, "-ql": ""} {
+		want := strings.Replace(of(mustRun(t, flag, sound), sound, archive), named, named+comment, 1)
+
 		status, stdout, stderr := run(t, flag, archive)
-		if status != d.status || stdout != of(mustRun(t, flag, sound), sound, archive) || stderr != said {
+		if status != d.status || stdout != want || stderr != said {
 			t.Errorf("%s: unzip %s: exit %d\nstdout %q\nstderr %q", d.name, flag, status, stdout, stderr)
 		}
 	}
@@ -266,8 +278,7 @@ func (d displaced) reads(t *testing.T, dir, sound, archive string) {
 		return
 	}
 
-	named := "Archive:  " + archive + "\n"
-	tested := strings.Replace(of(mustRun(t, "-t", sound), sound, archive), named, named+said, 1)
+	tested := strings.Replace(of(mustRun(t, "-t", sound), sound, archive), named, named+shown+said, 1)
 
 	status, stdout, stderr := run(t, "-t", archive)
 	if status != d.status || stdout != tested || stderr != "" {
