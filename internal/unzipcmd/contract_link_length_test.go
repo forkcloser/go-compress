@@ -70,9 +70,6 @@ func linkLengths(t *testing.T) map[string]ofALength {
 	spoiled := func(length uint32) func(*reading) {
 		return func(r *reading) { r.plain, r.crc = length, sum^1 }
 	}
-	mismatch := func(found, said uint32) string {
-		return fmt.Sprintf("{at}bad CRC %08x  (should be %08x)\n", found, said)
-	}
 
 	return map[string]ofALength{
 		"as long as its target": {member: link(nil, nil), stdout: whole, link: linkTarget},
@@ -99,12 +96,12 @@ func linkLengths(t *testing.T) map[string]ofALength {
 		},
 		"shorter, of another CRC": {
 			member: link(spoiled(length), spoiled(10)), status: unzipcmd.ExitError,
-			stdout: "  inflating: {m}  -> some/where " + finishing, stderr: mismatch(sum, sum^1) + notHeld,
+			stdout: "  inflating: {m}  -> some/where " + finishing, stderr: mismatched(sum, sum^1) + notHeld,
 			file: int64(length),
 		},
 		"longer, of another CRC": {
 			member: link(spoiled(length), spoiled(length+1)), status: unzipcmd.ExitError,
-			stdout: "  inflating: {m}  ", stderr: notRead + mismatch(sum, sum^1),
+			stdout: "  inflating: {m}  ", stderr: notRead + mismatched(sum, sum^1),
 			file: int64(length),
 		},
 		"left to the end": {
@@ -138,9 +135,15 @@ func linkLengths(t *testing.T) map[string]ofALength {
 		},
 		"stored, and none of it held": {
 			member: stored(func(r *reading) { r.packed = 0 }), status: unzipcmd.ExitError,
-			stdout: " extracting: {m}  ", stderr: twoLengths("16", "0") + mismatch(0, sum),
+			stdout: " extracting: {m}  ", stderr: twoLengths("16", "0") + mismatched(0, sum),
 		},
 	}
+}
+
+// mismatched is Info-ZIP's words for those two CRCs, after "{at}" for what
+// comes before them.
+func mismatched(found, said uint32) string {
+	return fmt.Sprintf("{at}bad CRC %08x  (should be %08x)\n", found, said)
 }
 
 // saidOf is those lines for that path, a CRC said after the member's line,
@@ -173,42 +176,49 @@ func TestContractALinkIsAsLongAsItsLocalHeaderSays(t *testing.T) {
 		for _, option := range []string{"-o", "-oq"} {
 			t.Run(name+" "+option, func(t *testing.T) {
 				t.Parallel()
-
-				archive, dir := tc.member.archive(t)
-				out := filepath.Join(dir, "out")
-				path := filepath.Join(out, "m")
-
-				wantStdout := "Archive:  " + archive + "\n" + saidOf(tc.stdout, path, false)
-				if option == "-oq" {
-					wantStdout = ""
-				}
-
-				wantStderr := saidOf(tc.stderr, path, option == "-oq")
-
-				status, stdout, stderr := run(t, option, archive, "-d", out)
-				if status != tc.status || stdout != wantStdout || stderr != wantStderr {
-					t.Errorf("exit %d\nstdout %q\nstderr %q\nwant %d\nstdout %q\nstderr %q",
-						status, stdout, stderr, tc.status, wantStdout, wantStderr)
-				}
-
-				info, err := os.Lstat(path)
-				if err != nil {
-					t.Fatal(err)
-				}
-
-				if tc.link == "" {
-					if !info.Mode().IsRegular() || info.Size() != tc.file {
-						t.Errorf("left %v of %d bytes, want a file of %d", info.Mode(), info.Size(), tc.file)
-					}
-
-					return
-				}
-
-				if target, err := os.Readlink(path); err != nil || target != tc.link {
-					t.Errorf("a link to %q, %v", target, err)
-				}
+				tc.extracted(t, option)
 			})
 		}
+	}
+}
+
+// extracted fails the test unless the link is extracted, under that
+// option, with its status, its lines and what it is to leave.
+func (l ofALength) extracted(t *testing.T, option string) {
+	t.Helper()
+
+	archive, dir := l.member.archive(t)
+	out := filepath.Join(dir, "out")
+	path := filepath.Join(out, "m")
+
+	wantStdout := "Archive:  " + archive + "\n" + saidOf(l.stdout, path, false)
+	if option == "-oq" {
+		wantStdout = ""
+	}
+
+	wantStderr := saidOf(l.stderr, path, option == "-oq")
+
+	status, stdout, stderr := run(t, option, archive, "-d", out)
+	if status != l.status || stdout != wantStdout || stderr != wantStderr {
+		t.Errorf("exit %d\nstdout %q\nstderr %q\nwant %d\nstdout %q\nstderr %q",
+			status, stdout, stderr, l.status, wantStdout, wantStderr)
+	}
+
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if l.link == "" {
+		if !info.Mode().IsRegular() || info.Size() != l.file {
+			t.Errorf("left %v of %d bytes, want a file of %d", info.Mode(), info.Size(), l.file)
+		}
+
+		return
+	}
+
+	if target, err := os.Readlink(path); err != nil || target != l.link {
+		t.Errorf("a link to %q, %v", target, err)
 	}
 }
 
@@ -222,52 +232,69 @@ func TestContractALinkIsAsLongAsItsLocalHeaderSays(t *testing.T) {
 func TestContractALinkOfALengthAsInfoZIP(t *testing.T) {
 	t.Parallel()
 
-	_, banner, _ := theirs(t, "-v")
-	apple := strings.Contains(banner, "modifications by Apple")
+	apple := appleBuild(t)
 
 	for name, tc := range linkLengths(t) {
 		for _, option := range []string{"-o", "-oq"} {
 			t.Run(name+" "+option, func(t *testing.T) {
 				t.Parallel()
-
-				archive, _ := tc.member.archive(t)
-
-				// Whole, since the system's unzip may write the path it resolved.
-				out, theirOut := resolved(t, t.TempDir()), resolved(t, t.TempDir())
-
-				wantStatus, wantStdout, wantStderr := theirs(t, option, archive, "-d", theirOut)
-
-				if !apple && tc.unmade {
-					if wantStatus != unzipcmd.ExitOK {
-						t.Errorf("Info-ZIP's source: exit %d", wantStatus)
-					}
-
-					wantStatus = tc.status
-
-					if tc.status == unzipcmd.ExitWarning && option == "-o" {
-						wantStdout = strings.TrimSuffix(wantStdout, "\n")
-					}
-				}
-
-				status, stdout, stderr := run(t, option, archive, "-d", out)
-				if status != wantStatus || stdout != strings.ReplaceAll(wantStdout, theirOut, out) ||
-					stderr != strings.ReplaceAll(wantStderr, theirOut, out) {
-					t.Errorf("exit %d\nstdout %q\nstderr %q\nInfo-ZIP: exit %d\nstdout %q\nstderr %q",
-						status, stdout, stderr, wantStatus, wantStdout, wantStderr)
-				}
-
-				created, wantCreated := under(t, out), under(t, theirOut)
-				if !slices.Equal(created, wantCreated) {
-					t.Fatalf("created %q, Info-ZIP %q", created, wantCreated)
-				}
-
-				for _, file := range created {
-					mine, theirFile := left(t, filepath.Join(out, file)), left(t, filepath.Join(theirOut, file))
-					if mine != theirFile {
-						t.Errorf("%s is %s, Info-ZIP's %s", file, mine, theirFile)
-					}
-				}
+				tc.asInfoZIP(t, option, apple)
 			})
+		}
+	}
+}
+
+// appleBuild is whether the Info-ZIP at hand says of itself that Apple
+// modified it.
+func appleBuild(t *testing.T) bool {
+	t.Helper()
+
+	_, banner, _ := theirs(t, "-v")
+
+	return strings.Contains(banner, "modifications by Apple")
+}
+
+// asInfoZIP fails the test unless Info-ZIP extracts the link, under that
+// option, with the same status and lines, and leaves the same, but for
+// what its source does of a link that is not made.
+func (l ofALength) asInfoZIP(t *testing.T, option string, apple bool) {
+	t.Helper()
+
+	archive, _ := l.member.archive(t)
+
+	// Whole, since the system's unzip may write the path it resolved.
+	out, theirOut := resolved(t, t.TempDir()), resolved(t, t.TempDir())
+
+	wantStatus, wantStdout, wantStderr := theirs(t, option, archive, "-d", theirOut)
+
+	if !apple && l.unmade {
+		if wantStatus != unzipcmd.ExitOK {
+			t.Errorf("Info-ZIP's source: exit %d", wantStatus)
+		}
+
+		wantStatus = l.status
+
+		if l.status == unzipcmd.ExitWarning && option == "-o" {
+			wantStdout = strings.TrimSuffix(wantStdout, "\n")
+		}
+	}
+
+	status, stdout, stderr := run(t, option, archive, "-d", out)
+	if status != wantStatus || stdout != strings.ReplaceAll(wantStdout, theirOut, out) ||
+		stderr != strings.ReplaceAll(wantStderr, theirOut, out) {
+		t.Errorf("exit %d\nstdout %q\nstderr %q\nInfo-ZIP: exit %d\nstdout %q\nstderr %q",
+			status, stdout, stderr, wantStatus, wantStdout, wantStderr)
+	}
+
+	created, wantCreated := under(t, out), under(t, theirOut)
+	if !slices.Equal(created, wantCreated) {
+		t.Fatalf("created %q, Info-ZIP %q", created, wantCreated)
+	}
+
+	for _, file := range created {
+		mine, theirFile := left(t, filepath.Join(out, file)), left(t, filepath.Join(theirOut, file))
+		if mine != theirFile {
+			t.Errorf("%s is %s, Info-ZIP's %s", file, mine, theirFile)
 		}
 	}
 }
