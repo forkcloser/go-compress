@@ -565,6 +565,12 @@ func (e *extractor) write(name string, file *zip.File, mode os.FileMode, data *s
 
 	perm, stored := permissions(file, mode, constants.FilePermissions, anyFile)
 
+	// Info-ZIP makes a file with any file's mode and gives it the member's
+	// once it is written: one whose method it does not know stays as made.
+	if data.data == nil {
+		perm = anyFile
+	}
+
 	out, err := e.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		e.refused("create", name, err)

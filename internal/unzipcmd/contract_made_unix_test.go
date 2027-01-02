@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"github.com/forkcloser/go-compress/internal/unzipcmd"
 )
 
 // TestContractDirectoriesMadeHere: the directory extracted into, and the
@@ -67,5 +69,40 @@ func TestContractDirectoriesMadeHere(t *testing.T) {
 		if got[name] != mode {
 			t.Errorf("%s is %v under umask 002, Info-ZIP's is %v", name, got[name], mode)
 		}
+	}
+}
+
+// TestContractAFileLeftForAnUnknownMethodUnderAUmask: the empty file left
+// for a member whose method only the local header names is made with
+// everything the umask lets through of a file anyone reads and writes.
+// Under a umask that leaves the group its write bit it has it, though the
+// member's mode has not, and is the one the Info-ZIP unzip leaves. Not in
+// parallel: the umask is the whole program's.
+//
+//nolint:paralleltest // the umask it sets is the whole program's
+func TestContractAFileLeftForAnUnknownMethodUnderAUmask(t *testing.T) {
+	old := syscall.Umask(0o002)
+
+	t.Cleanup(func() { syscall.Umask(old) })
+
+	archive, dir := leftUnread()["a file anyone runs"].archive(t)
+	ours, reference := filepath.Join(dir, "ours"), filepath.Join(dir, "theirs")
+
+	if status, _, stderr := run(t, "-o", archive, "-d", ours); status != unzipcmd.ExitWarning {
+		t.Fatalf("exit %d\n%s", status, stderr)
+	}
+
+	got := perms(t, ours)["m"]
+	if got != 0o664 {
+		t.Errorf("left %v under umask 002, want %v", got, fs.FileMode(0o664))
+	}
+
+	// Last: where there is no Info-ZIP the test ends here.
+	if status, _, stderr := theirs(t, "-o", archive, "-d", reference); status != unzipcmd.ExitWarning {
+		t.Fatalf("Info-ZIP: exit %d\n%s", status, stderr)
+	}
+
+	if left := perms(t, reference)["m"]; got != left {
+		t.Errorf("left %v under umask 002, Info-ZIP's is %v", got, left)
 	}
 }
