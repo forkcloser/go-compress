@@ -21,6 +21,15 @@ const noArchiveIn = "  End-of-central-directory signature not found.  Either thi
 	"  latter case the central directory and zipfile comment will be found on\n" +
 	"  the last disk(s) of this archive.\n"
 
+// What Info-ZIP says of a zip64 end record that is not where its locator
+// says: found before the locator, and found at neither place.
+const (
+	recordElsewhere = "error: End-of-centdir-64 signature not where expected (prepended bytes?)\n" +
+		"  (attempting to process anyway)\n"
+	noRecord64 = "fatal error: read failure while seeking for End-of-centdir-64 signature.\n" +
+		"  This zipfile is corrupt.\n"
+)
+
 // archive is an archive opened: its members, none when its directory is
 // not found; the file they are read from; its end record and where that
 // puts the directory; what stopped the reading of the directory before its
@@ -212,7 +221,8 @@ func (t *tally) close(out io.Writer, parted bool) {
 // opened it says what the name is: a name that is no file, or is a
 // directory, with nothing said; a file that cannot be opened, or that
 // holds no archive, with what is wrong with it. Of an archive opened it says
-// what Info-ZIP says of an end record that is not where it should be.
+// what Info-ZIP says of an end record that is not where it should be, the
+// zip64 one first, named when the archive was not announced.
 func try(name string, stdout, stderr io.Writer, quiet bool) (*archive, int) {
 	info, err := os.Stat(name)
 	if err != nil {
@@ -241,9 +251,22 @@ func try(name string, stdout, stderr io.Writer, quiet bool) (*archive, int) {
 			fmt.Fprintf(stderr, "[%s]\n", name)
 		}
 
-		fmt.Fprint(stderr, noArchiveIn)
+		said := noArchiveIn
+		if errors.Is(err, errNoRecord64) {
+			said = noRecord64
+		}
+
+		fmt.Fprint(stderr, said)
 
 		return nil, hollow
+	}
+
+	if found.end.elsewhere {
+		if quiet {
+			fmt.Fprintf(stderr, "[%s]\n", name)
+		}
+
+		fmt.Fprint(stderr, recordElsewhere)
 	}
 
 	found.status = found.end.misplaced(stderr, name, found.found)
@@ -279,12 +302,15 @@ func open(name string) (*archive, error) {
 		return nil, err // said with the name by the caller: a file that does not read
 	}
 
-	var ended bool
+	var lacking error
 
-	if found.end, ended = readEnding(file, info.Size()); !ended && err != nil {
+	// A locator that leads to no record is no archive to Info-ZIP, in a
+	// file archive/zip reads by its plain end record too.
+	found.end, lacking = readEnding(file, info.Size())
+	if errors.Is(lacking, errNoRecord64) || lacking != nil && err != nil {
 		_ = file.Close()
 
-		return nil, zip.ErrFormat
+		return nil, lacking
 	}
 
 	found.found = found.end.directory(file)
