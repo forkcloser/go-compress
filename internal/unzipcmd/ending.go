@@ -40,11 +40,12 @@ const (
 // there is one, where and how long it says the central directory is, and
 // how many headers it counts there: in sixteen bits, unless it is the zip64
 // one. A zip64 end record is elsewhere when it was found before its
-// locator, and not where the locator says.
+// locator, and not where the locator says; it is needed when it gives what
+// the plain end record leaves to it.
 type ending struct {
-	at, offset, size int64
-	count            uint64
-	zip64, elsewhere bool
+	at, offset, size         int64
+	count                    uint64
+	zip64, elsewhere, needed bool
 }
 
 // What the end of a file lacks, which makes it no archive: an end record,
@@ -129,7 +130,7 @@ func (e ending) wide(file io.ReaderAt, plain []byte) (ending, error) {
 	if binary.LittleEndian.Uint16(plain[10:]) != math.MaxUint16 && e.size != math.MaxUint32 &&
 		e.offset != math.MaxUint32 {
 		if agrees(plain, record) {
-			e.at, e.zip64 = place, true
+			e.at, e.zip64, e.needed = place, true, leaves(plain, record)
 		}
 
 		return e, nil
@@ -143,6 +144,7 @@ func (e ending) wide(file io.ReaderAt, plain []byte) (ending, error) {
 	return ending{
 		at: place, size: int64(size), offset: int64(offset),
 		count: binary.LittleEndian.Uint64(record[32:]), zip64: true, elsewhere: e.elsewhere,
+		needed: leaves(plain, record),
 	}, nil
 }
 
@@ -193,6 +195,25 @@ func agrees(plain, record []byte) bool {
 		uint64(binary.LittleEndian.Uint32(plain[16:])) == binary.LittleEndian.Uint64(record[48:])
 }
 
+// leaves reports whether a plain end record leaves a field to the zip64
+// end record: all ones in it, and not in the zip64 record, whose disk the
+// locator gives. That is Info-ZIP's test for an archive that cannot do
+// without its zip64 record.
+func leaves(plain, record []byte) bool {
+	short := func(field []byte, wide uint64) bool {
+		return binary.LittleEndian.Uint16(field) == math.MaxUint16 && wide != math.MaxUint16
+	}
+	long := func(field []byte, wide uint64) bool {
+		return binary.LittleEndian.Uint32(field) == math.MaxUint32 && wide != math.MaxUint32
+	}
+
+	return short(plain[4:], 0) || short(plain[6:], uint64(binary.LittleEndian.Uint32(record[20:]))) ||
+		short(plain[8:], binary.LittleEndian.Uint64(record[24:])) ||
+		short(plain[10:], binary.LittleEndian.Uint64(record[32:])) ||
+		long(plain[12:], binary.LittleEndian.Uint64(record[40:])) ||
+		long(plain[16:], binary.LittleEndian.Uint64(record[48:]))
+}
+
 // counts reports whether a number of headers is the count of the end
 // record: all of the zip64 one's, and otherwise the sixteen bits there are,
 // more headers than those hold being counted by their remainder.
@@ -204,16 +225,36 @@ func (e ending) counts(headers uint64) bool {
 	return headers&math.MaxUint16 == e.count&math.MaxUint16
 }
 
-// miscounted is what stops a directory of that many headers, all of them
-// read, when the end record counts another number: the header there is not,
-// or the one there is. An archive with no directory to look for has none to
-// count.
-func (e ending) miscounted(headers uint64) fault {
-	if e.empty() || e.counts(headers) {
+// ended is how a directory of that many headers, all of them read, ends at
+// a place in the file: stopped, when the end record counts another number,
+// by the header there is not, or the one there is; and with no end record
+// after it, when it counts that number and none begins there. An archive
+// with no directory to look for has none to count.
+func (e ending) ended(file io.ReaderAt, headers uint64, place int64) fault {
+	switch {
+	case e.empty():
 		return fault{}
+	case !e.counts(headers):
+		return fault{status: ExitFormat, number: headers + 1}
 	}
 
-	return fault{status: ExitFormat, number: headers + 1}
+	return fault{unended: !e.follows(file, place)}
+}
+
+// follows reports whether an end record begins at a place in the file: the
+// plain one, or the zip64 one when the archive has one. Info-ZIP looks for
+// none after the directory of an archive that needs its zip64 end record.
+func (e ending) follows(file io.ReaderAt, place int64) bool {
+	if e.needed {
+		return true
+	}
+
+	signature := make([]byte, len(endSignature))
+	if _, err := file.ReadAt(signature, place); err != nil {
+		return false
+	}
+
+	return string(signature) == endSignature || e.zip64 && string(signature) == end64Signature
 }
 
 // empty reports whether the end record gives the archive no directory to

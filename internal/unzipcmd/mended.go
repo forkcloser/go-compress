@@ -69,10 +69,28 @@ func signed(file io.ReaderAt, place int64) bool {
 
 // fault is what stops a central directory before its end record's count is
 // reached, or after it: the status that earns, none when nothing does, and
-// the number of the header that does not read, the first being 1.
+// the number of the header that does not read, the first being 1. A
+// directory that nothing stops is unended when no end record follows it.
 type fault struct {
-	status int
-	number uint64
+	status  int
+	number  uint64
+	unended bool
+}
+
+// endNote is Info-ZIP's note for a directory that no end record follows.
+const endNote = "\nnote:  didn't find end-of-central-dir signature at end of central dir.\n"
+
+// noted is the status of a run on the members, once the note for a
+// directory that no end record follows is written, after all else and with
+// what Info-ZIP adds to it there: a warning, unless something else happened.
+func (f fault) noted(out io.Writer, added string, status int) int {
+	if !f.unended {
+		return status
+	}
+
+	fmt.Fprint(out, endNote, added)
+
+	return worse(status, ExitWarning)
 }
 
 // say writes Info-ZIP's words for a header whose signature is not there. A
@@ -160,7 +178,7 @@ func (e ending) salvage(file io.ReaderAt, found located) (*zip.Reader, fault, er
 		end += length
 	}
 
-	stopped := e.miscounted(count)
+	stopped := e.ended(file, count, end)
 	if how == cutHeader {
 		stopped = fault{status: ExitEnd, number: count + 1}
 	}

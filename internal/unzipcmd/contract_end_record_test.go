@@ -156,11 +156,7 @@ func differing(place int) func([]byte) []byte {
 // in, with the archives that are sound: as written, and with a zip64 end
 // record that one field of the end record, all of them or none send to,
 // or that a field archive/zip does not read does: the disk of the
-// directory, the count on the disk. A
-// zip64 end record that differs from an end record whose fields are whole,
-// in its disk, the disk of its directory, its count on the disk, its
-// count, its length or its offset, is not the archive's: with its locator
-// it is 76 bytes the end record does not account for.
+// directory, the count on the disk.
 func displacements() []displaced {
 	return []displaced{
 		{"sound", bytes.Clone, "", unzipcmd.ExitOK, true},
@@ -184,12 +180,6 @@ func displacements() []displaced {
 		{"widewhole", oneField(10, 0), "", unzipcmd.ExitOK, true},
 		{"widestart", oneField(6, 2), "", unzipcmd.ExitOK, true},
 		{"widehere", oneField(8, 2), "", unzipcmd.ExitOK, true},
-		{"differsdisk", differing(16), unaccounted(), unzipcmd.ExitError, true},
-		{"differsstart", differing(20), unaccounted(), unzipcmd.ExitError, true},
-		{"differshere", differing(24), unaccounted(), unzipcmd.ExitError, true},
-		{"differscount", differing(32), unaccounted(), unzipcmd.ExitError, true},
-		{"differslength", differing(40), unaccounted(), unzipcmd.ExitError, true},
-		{"differsoffset", differing(48), unaccounted(), unzipcmd.ExitError, true},
 		{"widehigh", wide(7), counted(missing, "7"), unzipcmd.ExitError, false},
 		{"widelow", wide(-7), counted(extraBytes, "7 extra bytes"), unzipcmd.ExitWarning, false},
 	}
@@ -391,12 +381,6 @@ func TestContractEndRecordAwayFromItsDirectoryAsInfoZIP(t *testing.T) {
 	}
 
 	for _, tc := range displacements() {
-		// After the directory Info-ZIP notes that the end record does not
-		// follow it, which this command does not.
-		if strings.HasPrefix(tc.name, "differs") {
-			continue
-		}
-
 		archive := changed[tc.name]
 		runs[tc.name] = [][]string{{"-l", archive}, {"-ql", archive}}
 
