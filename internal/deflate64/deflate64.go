@@ -145,66 +145,61 @@ func (r *Reader) fill() error {
 	return nil
 }
 
-// more adds a byte of the stream to the bits held.
-func (r *Reader) more() error {
-	next, err := r.src.ReadByte()
-	if err != nil {
-		if errors.Is(err, io.EOF) {
-			return io.ErrUnexpectedEOF
-		}
-
-		return err //nolint:wrapcheck // the source's own error, as a reader gives it
+// short is the error of a source that gave no byte: where it ended, the
+// stream ends before its last block does.
+func short(err error) error {
+	if errors.Is(err, io.EOF) {
+		return io.ErrUnexpectedEOF
 	}
 
-	r.bits |= uint64(next) << r.held
-	r.held += 8
-
-	return nil
+	return err
 }
 
 // take is the next count bits of the stream, at most 32, as a number.
 func (r *Reader) take(count uint) (int, error) {
-	for r.held < count {
-		if err := r.more(); err != nil {
-			return 0, err
+	bits, held := r.bits, r.held
+
+	for held < count {
+		next, err := r.src.ReadByte()
+		if err != nil {
+			return 0, short(err)
 		}
+
+		bits |= uint64(next) << held
+		held += 8
 	}
 
-	value := int(r.bits & (1<<count - 1)) // #nosec G115 -- 32 bits at most
+	r.bits, r.held = bits>>count, held-count
 
-	r.bits >>= count
-	r.held -= count
-
-	return value, nil
+	return int(bits & (1<<count - 1)), nil // #nosec G115 -- 32 bits at most
 }
 
-// symbol is the next code of the stream, read by an alphabet's table. The bits a code
-// needs are read as it turns out to need them: none is read past the last
-// code of the stream.
+// symbol is the next code of the stream by the table of a block's first
+// alphabet, the one its code lengths are written in, whose codes are all in
+// the table's first part. The bits a code needs are read as it turns out
+// to need them.
 func (r *Reader) symbol(alphabet *table) (int, error) {
+	bits, held := r.bits, r.held
 	need := alphabet.shortest
 
 	for {
-		for r.held < need {
-			if err := r.more(); err != nil {
-				return 0, err
+		for held < need {
+			next, err := r.src.ReadByte()
+			if err != nil {
+				return 0, short(err)
 			}
+
+			bits |= uint64(next) << held
+			held += 8
 		}
 
-		entry := alphabet.first[r.bits&(1<<direct-1)]
-		if need = uint(entry & lengthMask); need > direct {
-			// #nosec G115 -- six bits at most
-			entry = alphabet.rest[int(entry>>lengthBits)<<alphabet.wide|int((r.bits>>direct)&(1<<alphabet.wide-1))]
-			need = uint(entry & lengthMask)
-		}
-
-		if need <= r.held {
+		entry := alphabet.first[bits&(1<<direct-1)]
+		if need = uint(entry & lengthMask); need <= held {
 			if need == 0 {
 				return 0, ErrCorrupt
 			}
 
-			r.bits >>= need
-			r.held -= need
+			r.bits, r.held = bits>>need, held-need
 
 			return int(entry >> lengthBits), nil
 		}
@@ -418,77 +413,201 @@ func (r *Reader) run(code int, all []uint8, next int) (int, error) {
 }
 
 // coded reads codes of a compressed block while the window has room: a
-// byte, the end of the block, or a match, which is then to be copied.
+// byte, the end of the block, or a match, which is copied as far as the
+// window has room for it.
+//
+// What the reader holds of the stream and of the window is kept here while
+// bytes follow one another, and a code is read here, without a call: most
+// of the time to inflate is spent between two bytes. The bits a code needs
+// are read as it turns out to need them: none is read past the last code of
+// the stream.
+//
+//nolint:gocognit // one loop for that reason, which a call in it would undo
 func (r *Reader) coded() error {
-	for r.at < len(r.window) {
-		code, err := r.symbol(r.codes)
-		if err != nil {
-			return err
+	codes, src, window := r.codes, r.src, r.window
+	bits, held, written := r.bits, r.held, r.at
+
+	for written < len(window) {
+		need := codes.shortest
+
+		var entry uint16
+
+		for {
+			for held < need {
+				next, err := src.ReadByte()
+				if err != nil {
+					r.at = written
+
+					return short(err)
+				}
+
+				bits |= uint64(next) << held
+				held += 8
+			}
+
+			entry = codes.first[bits&(1<<direct-1)]
+			if need = uint(entry & lengthMask); need > direct {
+				// #nosec G115 -- six bits at most
+				entry = codes.rest[int(entry>>lengthBits)<<codes.wide|int((bits>>direct)&(1<<codes.wide-1))]
+				need = uint(entry & lengthMask)
+			}
+
+			if need <= held {
+				break
+			}
 		}
 
+		bits >>= need
+		held -= need
+
+		code := int(entry >> lengthBits)
+		if code < endOfBlock && need != 0 {
+			window[written] = byte(code) // #nosec G115 -- below 256
+			written++
+
+			continue
+		}
+
+		r.bits, r.held, r.at = bits, held, written
+
 		switch {
-		case code < endOfBlock:
-			r.window[r.at] = byte(code) // #nosec G115 -- below 256
-			r.at++
+		case need == 0:
+			return ErrCorrupt
 		case code == endOfBlock:
 			r.state = atHeader
 
 			return nil
-		default:
-			return r.matched(code - firstLength)
 		}
+
+		if err := r.matched(code - firstLength); err != nil {
+			return err
+		}
+
+		r.match()
+
+		bits, held, written = r.bits, r.held, r.at
 	}
+
+	r.bits, r.held, r.at = bits, held, written
 
 	return nil
 }
 
-// matched reads the rest of a match, after the code of its length, counted
-// from the first of those: the bits that add to the length, and how far
-// back the match is, which is no further than what was written.
-func (r *Reader) matched(code int) error {
-	// The lengths of matches by their code, and the bits that add to each:
-	// the last code is any length, in sixteen bits.
-	lengthBase := [lengths]uint16{
+// The lengths of matches by their code, and the bits that add to each: the
+// last code is any length, in sixteen bits.
+var (
+	//nolint:gochecknoglobals // a table that is read, and never written
+	lengthBase = [lengths]uint16{
 		3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
 		35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 3,
 	}
-	lengthMore := [lengths]uint8{
+	//nolint:gochecknoglobals // as above
+	lengthMore = [lengths]uint8{
 		0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
 		3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 16,
 	}
+)
 
-	// How far back a match is by its code, and the bits that add to it.
-	backBase := [distances]uint16{
+// How far back a match is by its code, and the bits that add to it.
+var (
+	//nolint:gochecknoglobals // as above
+	backBase = [distances]uint16{
 		1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
 		257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577, 32769, 49153,
 	}
-	backMore := [distances]uint8{
+	//nolint:gochecknoglobals // as above
+	backMore = [distances]uint8{
 		0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
 		7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14,
 	}
+)
 
+// matched reads the rest of a match, after the code of its length, counted
+// from the first of those: the bits that add to the length, and how far
+// back the match is, which is no further than what was written.
+//
+// It keeps what the reader holds of the stream as coded does, and reads the
+// distance code as coded reads a code, for the same reason: in data that
+// repeats, most of the time is spent here.
+//
+//nolint:gocognit // one function for that reason, which a call in it would undo
+func (r *Reader) matched(code int) error {
 	if code >= lengths {
 		return ErrCorrupt
 	}
 
-	more, err := r.take(uint(lengthMore[code])) // #nosec G602 -- a code after the end of block's, and below lengths
-	if err != nil {
-		return err
+	src, places := r.src, r.places
+	bits, held := r.bits, r.held
+
+	// #nosec G602 -- a code after the end of block's, and below lengths
+	length, width := int(lengthBase[code]), uint(lengthMore[code])
+
+	for held < width {
+		next, err := src.ReadByte()
+		if err != nil {
+			return short(err)
+		}
+
+		bits |= uint64(next) << held
+		held += 8
 	}
 
-	place, err := r.symbol(r.places)
-	if err != nil {
-		return err
+	length += int(bits & (1<<width - 1)) // #nosec G115 -- sixteen bits at most
+	bits >>= width
+	held -= width
+
+	need := places.shortest
+
+	var entry uint16
+
+	for {
+		for held < need {
+			next, err := src.ReadByte()
+			if err != nil {
+				return short(err)
+			}
+
+			bits |= uint64(next) << held
+			held += 8
+		}
+
+		entry = places.first[bits&(1<<direct-1)]
+		if need = uint(entry & lengthMask); need > direct {
+			// #nosec G115 -- six bits at most
+			entry = places.rest[int(entry>>lengthBits)<<places.wide|int((bits>>direct)&(1<<places.wide-1))]
+			need = uint(entry & lengthMask)
+		}
+
+		if need <= held {
+			break
+		}
 	}
+
+	if need == 0 {
+		return ErrCorrupt
+	}
+
+	bits >>= need
+	held -= need
 
 	// #nosec G602 -- a table of 32 symbols at most
-	far, err := r.take(uint(backMore[place]))
-	if err != nil {
-		return err
+	place := int(entry >> lengthBits)
+	far := uint(backMore[place])
+
+	for held < far {
+		next, err := src.ReadByte()
+		if err != nil {
+			return short(err)
+		}
+
+		bits |= uint64(next) << held
+		held += 8
 	}
 
-	// #nosec G602 -- as above, both
-	r.left, r.back = int(lengthBase[code])+more, int(backBase[place])+far
+	// #nosec G115 G602 -- fourteen bits at most, and as above
+	r.left, r.back = length, int(backBase[place])+int(bits&(1<<far-1))
+	r.bits, r.held = bits>>far, held-far
+
 	if r.back > r.at && !r.filled {
 		return ErrCorrupt
 	}

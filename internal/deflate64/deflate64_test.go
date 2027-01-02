@@ -341,6 +341,17 @@ func broken() map[string][]byte {
 			stream.Code(0, 2)
 			stream.Code(0, 1)
 		}),
+		// Of the nineteen lengths the last but one alone, that of a length of
+		// 1, is one bit: its code is a bit of 0, which two symbols get, and
+		// the bit of 1 after them is none. Were it no length, those two would
+		// be a whole code.
+		"a bit that is no code of the first alphabet": lengths(func(stream *deflate64test.Stream) {
+			stream.Bits(0, 51)
+			stream.Bits(1, 3)
+			stream.Bits(0, 3)
+			stream.Bits(0, 2)
+			stream.Bits(1, 1)
+		}),
 		"a first alphabet of too many codes": lengths(func(stream *deflate64test.Stream) {
 			for range 19 {
 				stream.Bits(1, 3)
@@ -461,19 +472,23 @@ func TestRefusesWhatIsNoStream(t *testing.T) {
 }
 
 // TestAStreamCutShort: a stream that ends before its last block does, at
-// any byte, is an unexpected end, after the bytes that were whole.
+// any byte, is an unexpected end, after the bytes that were whole. Its
+// matches are of twenty bytes, seven hundred back, so that each has bits
+// after the code of its length and after that of its distance, and the
+// stream is cut in those too.
 func TestAStreamCutShort(t *testing.T) {
 	t.Parallel()
 
-	data := []byte(strings.Repeat("cut short, somewhere in here. ", 40))
+	data := bytes.Repeat(noise(700, 9), 3)
+	tokens := deflate64test.Tokens(data, 20, deflate64test.Farthest)
 
 	var stored deflate64test.Stream
 
 	stored.Stored(data, true)
 
 	streams := map[string][]byte{
-		fixed:    written(deflate64test.Tokens(data, deflate64test.Longest, deflate64test.Farthest), fixed),
-		dynamic:  written(deflate64test.Tokens(data, deflate64test.Longest, deflate64test.Farthest), dynamic),
+		fixed:    written(tokens, fixed),
+		dynamic:  written(tokens, dynamic),
 		"stored": stored.Bytes(),
 	}
 
@@ -483,6 +498,35 @@ func TestAStreamCutShort(t *testing.T) {
 			if !errors.Is(err, io.ErrUnexpectedEOF) || !bytes.HasPrefix(data, out) {
 				t.Fatalf("%s, %d bytes of %d: %d bytes read, %v", how, length, len(stream), len(out), err)
 			}
+		}
+	}
+}
+
+// TestACutStreamGivesEveryWholeByte: of bytes that are each a code of the
+// format's own, a stream cut at any byte gives those whose code it holds
+// all of, and then its error.
+func TestACutStreamGivesEveryWholeByte(t *testing.T) {
+	t.Parallel()
+
+	data := noise(300, 6)
+	stream := written(deflate64test.Tokens(data, 0, 0), fixed)
+
+	for length := range stream {
+		// After the three bits a block begins with, a byte below 144 is a
+		// code of eight bits, and any other one of nine.
+		whole, bits := 0, 3
+
+		for _, value := range data {
+			if bits += 8 + int(value/144); bits > 8*length {
+				break
+			}
+
+			whole++
+		}
+
+		out, err := io.ReadAll(deflate64.NewReader(bytes.NewReader(stream[:length])))
+		if !errors.Is(err, io.ErrUnexpectedEOF) || !bytes.Equal(out, data[:whole]) {
+			t.Fatalf("%d bytes of %d: %d bytes read, not %d, %v", length, len(stream), len(out), whole, err)
 		}
 	}
 }
