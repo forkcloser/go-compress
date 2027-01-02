@@ -265,9 +265,14 @@ func try(opts *options, name string, stdout, stderr io.Writer) (*archive, int) {
 		return nil, unopened
 	}
 
+	// Info-ZIP finds a comment cut short as it displays it, and not
+	// otherwise.
+	displayed := ExitOK
+
 	if !quiet {
 		fmt.Fprintf(stdout, "Archive:  %s\n", name)
-		display(stdout, stderr, comment, !opts.list && !opts.test)
+
+		displayed = comment.display(stdout, stderr, !opts.list && !opts.test)
 	}
 
 	if err != nil {
@@ -295,7 +300,7 @@ func try(opts *options, name string, stdout, stderr io.Writer) (*archive, int) {
 		fmt.Fprint(stderr, recordElsewhere)
 	}
 
-	found.status = found.end.misplaced(stderr, name, found.found)
+	found.status = worse(found.end.misplaced(stderr, name, found.found), displayed)
 
 	return found, sound
 }
@@ -309,17 +314,17 @@ func try(opts *options, name string, stdout, stderr io.Writer) (*archive, int) {
 // counts, or end where no end record begins. With the archive comes the
 // comment of its end record, and it comes alone from a file whose end
 // record has a zip64 locator that leads to no record.
-func open(name string) (*archive, []byte, error) {
+func open(name string) (*archive, remark, error) {
 	file, err := xos.Open(name)
 	if err != nil {
-		return nil, nil, err //nolint:wrapcheck // said with the name by the caller, the system's reason alone
+		return nil, remark{}, err //nolint:wrapcheck // said with the name by the caller, the system's reason alone
 	}
 
 	info, err := file.Stat()
 	if err != nil {
 		_ = file.Close()
 
-		return nil, nil, err //nolint:wrapcheck // said with the name by the caller, the system's reason alone
+		return nil, remark{}, err //nolint:wrapcheck // said with the name by the caller, the system's reason alone
 	}
 
 	found := &archive{file: file, length: info.Size()}
@@ -328,7 +333,7 @@ func open(name string) (*archive, []byte, error) {
 	if err != nil && !refused(err) {
 		_ = file.Close()
 
-		return nil, nil, err // said with the name by the caller: a file that does not read
+		return nil, remark{}, err // said with the name by the caller: a file that does not read
 	}
 
 	var lacking error
@@ -345,7 +350,7 @@ func open(name string) (*archive, []byte, error) {
 	case lacking != nil && err != nil:
 		_ = file.Close()
 
-		return nil, nil, lacking
+		return nil, remark{}, lacking
 	}
 
 	found.found = found.end.directory(file)
@@ -365,7 +370,7 @@ func open(name string) (*archive, []byte, error) {
 		if found.Reader, found.fault, err = found.end.salvage(file, found.found); err != nil {
 			_ = file.Close()
 
-			return nil, nil, zip.ErrFormat
+			return nil, remark{}, zip.ErrFormat
 		}
 	}
 
