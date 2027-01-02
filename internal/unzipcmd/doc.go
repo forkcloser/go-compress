@@ -300,21 +300,24 @@
 // of one: those under a space, 127 and 255, which are out before the name's
 // parts are looked at. -^ keeps them. A file's name that ends with nothing
 // once they are out is not extracted, which is Info-ZIP's error for it and
-// status 2, after its directories are made. A part of a name that is empty
-// or "." before a slash is no directory: the entry is created, and named
-// on its line, without it. So is it without a ".." before a slash, which
-// Info-ZIP's warning says on standard output, before the entry's line, and
-// status 1; under -q the warning is neither written nor counted, as in
-// Info-ZIP. A file whose name, or the last part of it, is "." or ".." is
-// created as "_" or "__", as Info-ZIP creates it where the slash separates
-// the elements of a path; here it is so on every system, where Info-ZIP's
-// build for Windows has no such rule. A semicolon that digits alone follow,
-// or nothing, at the end of a file's name is a VMS version number, which
-// Info-ZIP cuts before it looks for those two names: "f;1" is created as
-// "f", and ";1" is a name that ends with nothing. -V keeps it, and one in a
-// directory's name stays. Where the backslash separates the elements of a
-// path the rule for the bytes is that of Info-ZIP's build for Windows: 127
-// and 255 stay, and -^ is no option.
+// status 2, after its directories are made. So is a member whose name is
+// nothing, as written or once its leading slashes are out; where a named
+// member comes before one, Info-ZIP works on it under that member's name,
+// which it still holds. A part of a name that is empty or "." before a
+// slash is no directory: the entry is created, and named on its line,
+// without it. So is it without a ".." before a slash, which Info-ZIP's
+// warning says on standard output, before the entry's line, and status 1;
+// under -q the warning is neither written nor counted, as in Info-ZIP. A
+// file whose name, or the last part of it, is "." or ".." is created as "_"
+// or "__", as Info-ZIP creates it where the slash separates the elements of
+// a path; here it is so on every system, where Info-ZIP's build for Windows
+// has no such rule. A semicolon that digits alone follow, or nothing, at
+// the end of a file's name is a VMS version number, which Info-ZIP cuts
+// before it looks for those two names: "f;1" is created as "f", and ";1" is
+// a name that ends with nothing. -V keeps it, and one in a directory's name
+// stays. Where the backslash separates the elements of a path the rule for
+// the bytes is that of Info-ZIP's build for Windows: 127 and 255 stay, and
+// -^ is no option.
 //
 // A symbolic link is made once every entry is in place, as Info-ZIP makes
 // it; until then a file holds its target, so nothing is extracted through
