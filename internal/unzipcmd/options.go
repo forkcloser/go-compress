@@ -19,9 +19,17 @@ modifiers:
 
 var errUsage = errors.New("invalid option")
 
-// errNoExdir is Info-ZIP's refusal of a -d with no directory. It ends the
-// reading where it stands, and is said alone, without the usage.
-var errNoExdir = errors.New("must specify directory to which to extract with -d option")
+// exdirError is one of Info-ZIP's refusals of a -d: of one with no
+// directory, and of a second one among the options. It ends the reading
+// where it stands, and is said alone, without the usage.
+type exdirError string
+
+func (e exdirError) Error() string { return string(e) }
+
+const (
+	errNoExdir   exdirError = "must specify directory to which to extract with -d option"
+	errTwoExdirs exdirError = "-d option used more than once (only one exdir allowed)"
+)
 
 type options struct {
 	quiet     bool
@@ -61,7 +69,7 @@ func parse(args []string) (*options, error) {
 			refused = first(refused, fmt.Errorf("%w -- '%s'", errUsage, arg))
 		case len(arg) > 1 && arg[0] == '-':
 			consumed, err := opts.cluster(arg[1:], rest)
-			if errors.Is(err, errNoExdir) {
+			if _, final := errors.AsType[exdirError](err); final {
 				return opts, err
 			}
 
@@ -153,6 +161,10 @@ func (o *options) cluster(letters string, following []string) (int, error) {
 			// Extraction, which is what is done unasked: the list of
 			// excludes begins at an "-x" after the archive's name.
 		case 'd':
+			if o.exdir != "" {
+				return 0, errTwoExdirs
+			}
+
 			if rest := letters[i+1:]; rest != "" {
 				o.exdir = rest
 
