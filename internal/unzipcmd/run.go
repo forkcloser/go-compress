@@ -112,7 +112,7 @@ func work(opts *options, stdout, stderr io.Writer) int {
 		return ExitWarning
 	}
 
-	files, unmatched := selectFiles(opts, reader.File)
+	files, missed := selectFiles(opts, reader.File)
 
 	// Members, and none of them left to work on: Info-ZIP's status 11, with
 	// no caution when each pattern did match a member that an exclude took.
@@ -125,14 +125,14 @@ func work(opts *options, stdout, stderr io.Writer) int {
 	// it is the test or the pipe that runs.
 	switch {
 	case opts.test:
-		return test(opts, name, files, unmatched, left, stdout)
+		return test(opts, name, files, missed, left, stdout)
 	case opts.pipe:
-		return cautions(stderr, unmatched, worse(pipe(files, stdout, stderr), left))
+		return cautions(stderr, missed, worse(pipe(files, stdout, stderr), left))
 	case opts.list:
 		// A listing says nothing of a pattern.
 		return worse(list(files, stdout, opts.quieter), left)
 	default:
-		return cautions(stderr, unmatched, worse(extract(opts, files, stdout, stderr), left))
+		return cautions(stderr, missed, worse(extract(opts, files, stdout, stderr), left))
 	}
 }
 
@@ -192,9 +192,12 @@ func openReader(name string) (*zip.ReadCloser, error) {
 // selectFiles is the entries to work on: those matching a member pattern
 // (all, with none given) and no exclude, and the patterns that matched
 // nothing. A pattern has matched once a member bears its name, excluded or
-// not: Info-ZIP looks at the excludes after.
-func selectFiles(opts *options, all []*zip.File) ([]*zip.File, []string) {
+// not: Info-ZIP looks at the excludes after. An exclude has matched once it
+// took an entry that was wanted, and the first exclude that matches an
+// entry is the one that takes it.
+func selectFiles(opts *options, all []*zip.File) ([]*zip.File, unmatched) {
 	matched := make([]bool, len(opts.members))
+	took := make([]bool, len(opts.excludes))
 
 	var files []*zip.File
 
@@ -210,43 +213,67 @@ func selectFiles(opts *options, all []*zip.File) ([]*zip.File, []string) {
 			}
 		}
 
-		if wanted && !excluded(opts.excludes, file.Name) {
+		if !wanted {
+			continue
+		}
+
+		if by := excluded(opts.excludes, file.Name); by >= 0 {
+			took[by] = true
+		} else {
 			files = append(files, file)
 		}
 	}
 
-	var unmatched []string
+	return files, unmatched{members: without(opts.members, matched), excludes: without(opts.excludes, took)}
+}
 
-	for i, pattern := range opts.members {
-		if !matched[i] {
-			unmatched = append(unmatched, pattern)
+// without is the patterns that are not marked.
+func without(patterns []string, marked []bool) []string {
+	var out []string
+
+	for i, pattern := range patterns {
+		if !marked[i] {
+			out = append(out, pattern)
 		}
 	}
 
-	return files, unmatched
+	return out
+}
+
+// unmatched are the patterns that matched nothing: the members', and the
+// excludes'.
+type unmatched struct {
+	members  []string
+	excludes []string
 }
 
 // cautions writes Info-ZIP's line for each pattern that matched nothing,
-// once the entries are done as it does, and is the run's status with them:
-// 11, unless an error is worse.
-func cautions(out io.Writer, unmatched []string, status int) int {
-	for _, pattern := range unmatched {
+// once the entries are done as it does, the members' before the excludes',
+// and is the run's status with them: 11 for a member pattern, unless an
+// error is worse; an exclude that matched nothing changes no status.
+func cautions(out io.Writer, missed unmatched, status int) int {
+	for _, pattern := range missed.members {
 		fmt.Fprintf(out, "caution: filename not matched:  %s\n", pattern)
 
 		status = worse(status, ExitNoMatch)
 	}
 
+	for _, pattern := range missed.excludes {
+		fmt.Fprintf(out, "caution: excluded filename not matched:  %s\n", pattern)
+	}
+
 	return status
 }
 
-func excluded(patterns []string, name string) bool {
-	for _, pattern := range patterns {
+// excluded is the first exclude that matches name, or -1.
+func excluded(patterns []string, name string) int {
+	for i, pattern := range patterns {
 		if match(pattern, name) {
-			return true
+			return i
 		}
 	}
 
-	return false
+	return -1
 }
 
 // extract writes the selected entries under the directory, creating it.
