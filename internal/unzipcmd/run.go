@@ -90,16 +90,11 @@ func Run(args []string, stdout, stderr io.Writer, version string) int {
 		fmt.Fprint(stderr, "caution:  not extracting; -d ignored\n")
 	}
 
-	return work(opts, stdout, stderr)
+	return each(opts, stdout, stderr)
 }
 
-// work is the run on the archive, the command line settled.
-func work(opts *options, stdout, stderr io.Writer) int {
-	name, reader, status := open(opts.archive, stdout, stderr, opts.quiet || opts.pipe)
-	if reader == nil {
-		return status
-	}
-
+// work is the run on one archive, found and announced under name.
+func work(opts *options, name string, reader *zip.ReadCloser, stdout, stderr io.Writer) int {
 	defer func() { _ = reader.Close() }()
 
 	// An archive without a member is Info-ZIP's warning and nothing more,
@@ -138,78 +133,6 @@ func work(opts *options, stdout, stderr io.Writer) int {
 	default:
 		return cautions(stderr, missed, worse(extract(opts, files, stdout, stderr), left))
 	}
-}
-
-// noArchiveIn is what Info-ZIP says of a file it finds no archive in.
-const noArchiveIn = "  End-of-central-directory signature not found.  Either this file is not\n" +
-	"  a zipfile, or it constitutes one disk of a multi-part archive.  In the\n" +
-	"  latter case the central directory and zipfile comment will be found on\n" +
-	"  the last disk(s) of this archive.\n"
-
-// open finds the archive as Info-ZIP does: under its name, then with ".zip"
-// added, then with ".ZIP". With none found the status is the last name's
-// when something was said of it, and otherwise 9 after one closing line.
-func open(archive string, stdout, stderr io.Writer, quiet bool) (string, *zip.ReadCloser, int) {
-	suffixes := []string{"", ".zip", ".ZIP"}
-	noArchive := false
-
-	for index, suffix := range suffixes {
-		name := archive + suffix
-
-		reader, status := try(name, stdout, stderr, quiet)
-		if reader != nil {
-			return name, reader, ExitOK
-		}
-
-		if status != ExitOK && index == len(suffixes)-1 {
-			return "", nil, status
-		}
-
-		noArchive = noArchive || status == ExitError
-	}
-
-	if noArchive {
-		fmt.Fprintf(stderr, "unzip:  cannot find zipfile directory in one of %[1]s or\n"+
-			"        %[1]s.zip, and cannot find %[1]s.ZIP, period.\n", archive)
-	} else {
-		fmt.Fprintf(stderr, "unzip:  cannot find or open %[1]s, %[1]s.zip or %[1]s.ZIP.\n", archive)
-	}
-
-	return "", nil, ExitArchive
-}
-
-// try opens the archive under one name, announced unless quiet. A name that
-// is no file is status 0 with nothing said; a file that cannot be opened is
-// 9, and one that holds no archive 2, each with what is wrong with it.
-func try(name string, stdout, stderr io.Writer, quiet bool) (*zip.ReadCloser, int) {
-	if info, err := os.Stat(name); err != nil || info.IsDir() {
-		return nil, ExitOK
-	}
-
-	reader, err := openReader(name)
-	if err != nil && !errors.Is(err, zip.ErrFormat) {
-		fmt.Fprintf(stderr, "error:  cannot open zipfile [ %s ]\n        %v\n", name, reason(err))
-
-		return nil, ExitArchive
-	}
-
-	if !quiet {
-		fmt.Fprintf(stdout, "Archive:  %s\n", name)
-	}
-
-	if err != nil {
-		// Not announced, it is named with what is wrong with it, and never
-		// on the stream a pipe keeps for the members.
-		if quiet {
-			fmt.Fprintf(stderr, "[%s]\n", name)
-		}
-
-		fmt.Fprint(stderr, noArchiveIn)
-
-		return nil, ExitError
-	}
-
-	return reader, ExitOK
 }
 
 // openReader is zip.OpenReader. A name archive/zip calls insecure, when the

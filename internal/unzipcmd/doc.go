@@ -9,6 +9,24 @@
 // then with ".ZIP", a directory passed over, and a file that holds no
 // archive once that is said of it.
 //
+// The archive's name is a pattern, as it is to Info-ZIP, when a "*", a "?" or
+// a "[" stands in it with no backslash before: its last element then stands
+// for the files of its directory that it matches as a member's pattern would,
+// one whose name begins with "." only when the pattern does. The run works on
+// each as on one named alone, in the order the directory gives them, an empty
+// line after each that another name follows unless -q, and ends with the
+// highest of their statuses, 9 for a file that holds no archive, and on
+// standard error Info-ZIP's count of how they ended, but under -p or three -q;
+// under -t with two the count has no empty line before it. A pattern nothing
+// matches, and one a single name matches that is no archive, is looked for as
+// a name is; under three -q the line that closes a lookup which found no file
+// is not written. Where the backslash separates the elements of a path it
+// stands before nothing, the pattern's directory ends at the last separator or
+// ":", letters match in either case, a name without a "." is matched as if it
+// ended with one, and no name is hidden: the rules of Info-ZIP's build for
+// Windows. That build has its own words and status 0 for a pattern that finds
+// no archive: this command looks for it and ends there as it does everywhere.
+//
 // unzip [-options] archive[.zip] [member ...] [-x member ...] [-d dir]:
 // extracts the archive, or the members named, under dir or the current
 // directory, through an os.Root so that no entry, however named or linked,
