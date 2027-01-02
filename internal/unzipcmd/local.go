@@ -1,25 +1,30 @@
 package unzipcmd
 
-// The name a member's local header gives it, which Info-ZIP reads before it
-// works on the member and archive/zip keeps to itself.
+// A member's local header, which Info-ZIP reads the member by and
+// archive/zip keeps to itself.
 
 import (
 	"archive/zip"
 	"bufio"
+	"compress/flate"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash"
+	"hash/crc32"
 	"io"
 	"math"
 	"strings"
 )
 
-// A local header: its signature, and how long it is before its name; and
-// the zip64 field of a header.
+// A local header: its signature, and how long it is before its name; the
+// zip64 field of a header; and the flag of a header whose CRC and sizes
+// follow the data.
 const (
 	localSignature = "PK\x03\x04"
 	localLength    = 30
 	zip64Field     = 1
+	descriptorFlag = 0x8
 )
 
 // mismatched is Info-ZIP's two lines for a member whose local header has
@@ -27,46 +32,189 @@ const (
 const mismatched = "%s:  mismatching \"local\" filename (%s),\n" +
 	"         continuing with \"central\" filename version\n"
 
-// named says Info-ZIP's two lines when a member's local header gives it
-// another name than the directory does, and is the status that earns: a
-// warning. Both names end at their first NUL byte, and a local header with
-// no name at all gives none to compare. Nothing is said of a local header
-// that is not where the directory puts it.
-func (a *archive) named(member *zip.File, out io.Writer) int {
+// errUnknown is Info-ZIP's words for a member whose local header names a
+// method there is no decompressor for, where the central directory names
+// one there is.
+var errUnknown = errors.New("unknown compression method")
+
+// localHeader is what a member's local header says of it: its name, its method,
+// the CRC of its data, how many bytes of the archive hold that data, and
+// where they begin.
+type localHeader struct {
+	name   string
+	method uint16
+	crc    uint32
+	packed uint64
+	data   int64
+}
+
+// local reads a member's local header, where the central directory puts
+// it. The CRC and the length are the central directory's when the local
+// header's own flags leave them to what follows the data, as Info-ZIP
+// takes them; a length of thirty-two ones is in the header's zip64 field,
+// after the other size when that is there too.
+func (a *archive) local(member *zip.File) (localHeader, error) {
 	if a.places == nil {
 		a.places = a.locals()
 	}
 
 	place, known := a.places[member]
+	if !known {
+		return localHeader{}, zip.ErrFormat
+	}
+
 	fixed := make([]byte, localLength)
+	if _, err := a.file.ReadAt(fixed, place); err != nil {
+		return localHeader{}, err //nolint:wrapcheck // worded by the caller
+	}
 
-	if _, err := a.file.ReadAt(fixed, place); !known || err != nil || string(fixed[:4]) != localSignature {
+	if string(fixed[:4]) != localSignature {
+		return localHeader{}, zip.ErrFormat
+	}
+
+	name := int(binary.LittleEndian.Uint16(fixed[26:]))
+	rest := make([]byte, name+int(binary.LittleEndian.Uint16(fixed[28:])))
+
+	if _, err := a.file.ReadAt(rest, place+localLength); err != nil {
+		return localHeader{}, err //nolint:wrapcheck // worded by the caller
+	}
+
+	read := localHeader{
+		name:   string(rest[:name]),
+		method: binary.LittleEndian.Uint16(fixed[8:]),
+		crc:    binary.LittleEndian.Uint32(fixed[14:]),
+		packed: uint64(binary.LittleEndian.Uint32(fixed[18:])),
+		data:   place + localLength + int64(len(rest)),
+	}
+
+	if binary.LittleEndian.Uint16(fixed[6:])&descriptorFlag != 0 {
+		read.crc, read.packed = member.CRC32, member.CompressedSize64
+
+		return read, nil
+	}
+
+	field := wideField(rest[name:])
+	if binary.LittleEndian.Uint32(fixed[22:]) == math.MaxUint32 && len(field) >= 8 {
+		field = field[8:]
+	}
+
+	if read.packed == math.MaxUint32 && len(field) >= 8 {
+		read.packed = binary.LittleEndian.Uint64(field)
+	}
+
+	return read, nil
+}
+
+// named says Info-ZIP's two lines when a member's local header gives it
+// another name than the directory does, and is the status that earns: a
+// warning. Both names end at their first NUL byte, and a local header with
+// no name at all gives none to compare. Nothing is said of a local header
+// that does not read, or of a member skipped for its method, whose local
+// header Info-ZIP does not read.
+func (a *archive) named(member *zip.File, out io.Writer) int {
+	read, err := a.local(member)
+	if err != nil || read.name == "" || !supported(member.Method) {
 		return ExitOK
 	}
 
-	name := make([]byte, binary.LittleEndian.Uint16(fixed[26:]))
-	if _, err := a.file.ReadAt(name, place+localLength); len(name) == 0 || err != nil {
-		return ExitOK
-	}
-
-	local, _, _ := strings.Cut(string(name), "\x00")
+	local, _, _ := strings.Cut(read.name, "\x00")
 	if local == member.Name {
 		return ExitOK
-	}
-
-	// Info-ZIP reads no local header of a member it skips for its method.
-	content, err := member.Open()
-	if errors.Is(err, zip.ErrAlgorithm) {
-		return ExitOK
-	}
-
-	if err == nil {
-		_ = content.Close() // read-only: a close error carries nothing
 	}
 
 	fmt.Fprintf(out, mismatched, member.Name, local)
 
 	return ExitWarning
+}
+
+// supported is whether there is a decompressor for a method.
+func supported(method uint16) bool {
+	return method == zip.Store || method == zip.Deflate
+}
+
+// inflater is a flate reader, which takes the next stream to inflate.
+type inflater interface {
+	io.Reader
+	flate.Resetter
+}
+
+// stream is a member's data, read as its local header says: by the method
+// and over the bytes that header gives, as Info-ZIP reads it, whatever the
+// central directory says of them. Its end is an error when the data is not
+// what the CRC says: errCRC with the two values, as Info-ZIP writes them.
+type stream struct {
+	data   io.Reader
+	method uint16
+	sum    hash.Hash32
+	want   uint32
+}
+
+func (s *stream) Read(buf []byte) (int, error) {
+	if s.data == nil {
+		return 0, errUnknown
+	}
+
+	held, err := s.data.Read(buf)
+	_, _ = s.sum.Write(buf[:held]) // a hash never fails to write
+
+	if errors.Is(err, io.EOF) && s.sum.Sum32() != s.want {
+		return held, fmt.Errorf("%w %08x  (should be %08x)", errCRC, s.sum.Sum32(), s.want)
+	}
+
+	return held, err //nolint:wrapcheck // an io.Reader gives the error of what it reads
+}
+
+// content opens a member's data. An encrypted member would read as
+// garbage, so it is refused here, as is one whose method in the central
+// directory has no decompressor: Info-ZIP skips both by that header. A
+// local header that names such a method is an error of the data's first
+// read, once the member's file is made, as it is to Info-ZIP.
+//
+// One member's data is read at a time: the inflater is the archive's, and
+// the next member takes it.
+func (a *archive) content(member *zip.File) (*stream, error) {
+	if member.Flags&encryptedFlag != 0 {
+		return nil, errPassword
+	}
+
+	if !supported(member.Method) {
+		return nil, fmt.Errorf("%w %d", errMethod, member.Method)
+	}
+
+	read, err := a.local(member)
+	if err != nil {
+		return nil, fmt.Errorf("cannot open entry: %w", err)
+	}
+
+	data := &stream{method: read.method, sum: crc32.NewIEEE(), want: read.crc}
+	packed := io.NewSectionReader(a.file, read.data, int64(min(read.packed, math.MaxInt64)))
+
+	// Any other method is the error of the first read.
+	switch read.method {
+	case zip.Store:
+		data.data = packed
+	case zip.Deflate:
+		data.data = a.inflate(packed)
+	}
+
+	return data, nil
+}
+
+// inflate is those bytes inflated, by the archive's flate reader once
+// there is one.
+func (a *archive) inflate(packed io.Reader) io.Reader {
+	if a.inflater != nil {
+		_ = a.inflater.Reset(packed, nil) // the error is a dictionary's, and there is none
+
+		return a.inflater
+	}
+
+	fresh := flate.NewReader(packed)
+	if kept, ok := fresh.(inflater); ok {
+		a.inflater = kept
+	}
+
+	return fresh
 }
 
 // locals is where each member's local header is: the offset its header in

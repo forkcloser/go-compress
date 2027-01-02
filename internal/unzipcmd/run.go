@@ -275,7 +275,7 @@ func extract(opts *options, files []*zip.File, found *archive, stdout, stderr io
 
 	defer func() { _ = root.Close() }()
 
-	run := &extractor{opts: opts, root: root, stdout: stdout, stderr: stderr}
+	run := &extractor{opts: opts, found: found, root: root, stdout: stdout, stderr: stderr}
 
 	for file := range found.fault.through(files, stderr) {
 		run.status = worse(run.status, found.named(file, stderr))

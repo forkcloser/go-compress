@@ -103,6 +103,15 @@
 // name, or of a member skipped for its method, whose local header Info-ZIP
 // does not read.
 //
+// A member's data is read as its local header says, as Info-ZIP reads it:
+// by that header's method, over as many bytes as its compressed size
+// counts, and against its CRC, whatever the central directory says of the
+// three. The CRC and the size are the central directory's when the local
+// header's flags leave them to what follows the data. What a header says
+// the data inflates to is not looked at. A method the local header alone
+// names, with no decompressor for it, is Info-ZIP's "unknown compression
+// method" and status 1; extracting, the member's file is left empty.
+//
 // An entry is created under its name without the bytes Info-ZIP leaves out
 // of one: those under a space, 127 and 255, which are out before the name's
 // parts are looked at. -^ keeps them. A file's name that ends with nothing
