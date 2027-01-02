@@ -198,6 +198,7 @@ func damages() []damaged {
 		{"uncounted", recounted(-3), 3, counted(noHeader, "4"), true, unzipcmd.ExitFormat},
 		{"widemore", overcounted(1 << 16), 3, counted(noHeader, "4"), true, unzipcmd.ExitFormat},
 		{"cut", endedAt(20), 2, "", true, unzipcmd.ExitEnd},
+		{"cutearly", endedAt(10), 2, "", true, unzipcmd.ExitEnd},
 		{"cutname", longNamed, 2, "", true, unzipcmd.ExitEnd},
 		{"swallowed", swallowed, 3, "", true, unzipcmd.ExitEnd},
 		{"overrun", overrun(2, 5), 3, "", true, unzipcmd.ExitEnd},
