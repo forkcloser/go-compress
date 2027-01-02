@@ -49,6 +49,11 @@ type archive struct {
 	places map[*zip.File]int64
 	worked int
 
+	// asks is whether Info-ZIP asks before it writes a member that needs
+	// VMS to extract: when it does not test, and was not told to replace
+	// files.
+	asks bool
+
 	inflater inflater
 	window   []byte
 }

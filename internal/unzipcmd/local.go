@@ -251,7 +251,7 @@ func (a *archive) read(members iter.Seq[*zip.File], out io.Writer, status *int) 
 // local header Info-ZIP does not read, and which it does not count: the
 // number in a line is the member's among the others.
 func (a *archive) checked(member *zip.File, out io.Writer) (status int, readable bool) {
-	if aside(member) != nil {
+	if a.aside(member) != nil {
 		return ExitOK, true
 	}
 
@@ -329,15 +329,23 @@ func supported(method uint16) bool {
 
 // aside is why Info-ZIP sets a member aside by its central header alone,
 // and nil for a member it works on: the version of the format the member
-// needs, which Info-ZIP looks at first, or its method.
-func aside(member *zip.File) error {
+// needs, which Info-ZIP looks at first, or its method. Between the two, a
+// member that needs VMS is one Info-ZIP asks about where it asks, and sets
+// aside without an answer: there is none here.
+func (a *archive) aside(member *zip.File) error {
 	needed, can, system := member.ReaderVersion&versionByte, uint16(canDo), "PK"
-	if member.ReaderVersion>>8 == vmsHost {
+
+	vms := member.ReaderVersion>>8 == vmsHost
+	if vms {
 		can, system = canDoVMS, "VMS"
 	}
 
 	if needed > can {
 		return versionError{needed: needed, can: can, system: system}
+	}
+
+	if vms && a.asks {
+		return errQuestion
 	}
 
 	if !supported(member.Method) {
@@ -395,7 +403,7 @@ func (s *stream) Read(buf []byte) (int, error) {
 // One member's data is read at a time: the inflater is the archive's, and
 // the next member takes it.
 func (a *archive) content(member *zip.File) (*stream, error) {
-	if err := aside(member); err != nil {
+	if err := a.aside(member); err != nil {
 		return nil, err
 	}
 
