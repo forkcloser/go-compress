@@ -95,12 +95,13 @@ func readEnding(file io.ReaderAt, length int64) (ending, error) {
 // says or, when it is not, right before the locator, where it stands in an
 // archive that follows other bytes, which is Info-ZIP's guess; a locator
 // that leads past itself, or to no record at either place, leaves the file
-// without one, whatever the plain record says. archive/zip reads the record
-// when a field of the plain one is all ones, and then takes all it reads
-// from it. When no field is, the plain record is what is read, and the
-// zip64 one, which zip writes anyway for an archive it could not size
-// beforehand, is where the directory ends: Info-ZIP measures from it when
-// it agrees with the plain one. Without a locator the ending is as it was.
+// without one, whatever the plain record says. The record is the archive's
+// when it agrees with the plain one, which is Info-ZIP's test: the
+// directory then ends at it, and it gives what the plain one leaves to it.
+// One that does not agree is not, and the plain record stands as written,
+// its fields of all ones too, where archive/zip takes all it reads from a
+// zip64 record as soon as one field is all ones. Without a locator the
+// ending is as it was.
 func (e ending) wide(file io.ReaderAt, plain []byte) (ending, error) {
 	if e.at < locatorLength {
 		return e, nil
@@ -136,12 +137,7 @@ func (e ending) wide(file io.ReaderAt, plain []byte) (ending, error) {
 
 	e.elsewhere = place != int64(said)
 
-	if binary.LittleEndian.Uint16(plain[10:]) != math.MaxUint16 && e.size != math.MaxUint32 &&
-		e.offset != math.MaxUint32 {
-		if agrees(plain, record) {
-			e.at, e.zip64, e.needed, e.parted = place, true, leaves(plain, record), false
-		}
-
+	if !agrees(plain, record) {
 		return e, nil
 	}
 
@@ -185,23 +181,29 @@ func record64(file io.ReaderAt, said, locator int64) ([]byte, int64, bool) {
 	return nil, 0, false
 }
 
-// agrees reports whether a zip64 end record gives what a plain end record
-// whose count, length and offset are whole gives: Info-ZIP's test for a
-// zip64 record that is the archive's. The disk of the directory and the
-// count on the disk are not compared when the plain one has them all ones.
+// agrees reports whether a zip64 end record is on the disk its locator
+// gives and gives what a plain end record gives, in each field of the
+// plain one that is not all ones: the disk of the directory, the count on
+// the disk, the count, the length and the offset. That is Info-ZIP's test
+// for a zip64 record that is the archive's.
 func agrees(plain, record []byte) bool {
-	short := func(at int, wide uint64) bool {
-		field := binary.LittleEndian.Uint16(plain[at:])
+	short := func(field []byte, wide uint64) bool {
+		given := binary.LittleEndian.Uint16(field)
 
-		return field == math.MaxUint16 || uint64(field) == wide
+		return given == math.MaxUint16 || uint64(given) == wide
+	}
+	long := func(field []byte, wide uint64) bool {
+		given := binary.LittleEndian.Uint32(field)
+
+		return given == math.MaxUint32 || uint64(given) == wide
 	}
 
 	return binary.LittleEndian.Uint32(record[16:]) == 0 &&
-		short(6, uint64(binary.LittleEndian.Uint32(record[20:]))) &&
-		short(8, binary.LittleEndian.Uint64(record[24:])) &&
-		uint64(binary.LittleEndian.Uint16(plain[10:])) == binary.LittleEndian.Uint64(record[32:]) &&
-		uint64(binary.LittleEndian.Uint32(plain[12:])) == binary.LittleEndian.Uint64(record[40:]) &&
-		uint64(binary.LittleEndian.Uint32(plain[16:])) == binary.LittleEndian.Uint64(record[48:])
+		short(plain[6:], uint64(binary.LittleEndian.Uint32(record[20:]))) &&
+		short(plain[8:], binary.LittleEndian.Uint64(record[24:])) &&
+		short(plain[10:], binary.LittleEndian.Uint64(record[32:])) &&
+		long(plain[12:], binary.LittleEndian.Uint64(record[40:])) &&
+		long(plain[16:], binary.LittleEndian.Uint64(record[48:]))
 }
 
 // leaves reports whether a plain end record leaves a field to the zip64
