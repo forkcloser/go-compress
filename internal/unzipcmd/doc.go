@@ -110,18 +110,19 @@
 // takes no answer: the member is set aside, as Info-ZIP sets it aside when
 // nothing answers, and counted with those skipped, status 81.
 //
-// A member skipped for its version or its method is set aside where
-// Info-ZIP sets it aside, as it reads the headers of the central directory
-// and before it works on a member: its line comes before those of the
-// other members, wherever it stands among them. It is skipped by its
-// header alone, whatever it is: a directory is not made, nothing is said
-// of its name, and one that is encrypted too is set aside. Info-ZIP reads
-// headers until it has 16384 members to work on, works on those, and goes
-// on: in a larger archive the lines come before the members of each such
-// block. The line names the method as Info-ZIP names those it knows,
-// "`bzip2' method not supported", and gives the number of any other,
-// "unsupported compression method 99". Three of the methods so named
-// Info-ZIP reads and this command does not: shrink, implode and deflate64.
+// The methods read are those of a member that is stored, deflated, or
+// written by Deflate64: 0, 8 and 9. A member skipped for its version or its
+// method is set aside where Info-ZIP sets it aside, as it reads the headers
+// of the central directory and before it works on a member: its line comes
+// before those of the other members, wherever it stands among them. It is
+// skipped by its header alone, whatever it is: a directory is not made,
+// nothing is said of its name, and one that is encrypted too is set aside.
+// Info-ZIP reads headers until it has 16384 members to work on, works on
+// those, and goes on: in a larger archive the lines come before the members
+// of each such block. The line names the method as Info-ZIP names those it
+// knows, "`bzip2' method not supported", and gives the number of any other,
+// "unsupported compression method 99". Two of the methods so named Info-ZIP
+// reads and this command does not: shrink and implode.
 //
 // A member's name ends at its first NUL byte, as it does to Info-ZIP, in
 // what is listed, tested, matched and created alike. An entry is a
@@ -207,18 +208,19 @@
 // bytes shorter than what holds it, and the lines come before the one
 // that skips it.
 //
-// Deflated data that does not inflate is Info-ZIP's "invalid compressed
-// data to inflate" and status 2: a line of its own after the member's
-// under -t and when extracting, one line that ends with the member's name
-// where no line named it. Of data that inflates for a while, what -p writes
-// and what the member's file holds is the windows of 65536 bytes that were
-// filled before it stopped, as with Info-ZIP; the file is left, with its
-// mode and its time. Nothing is said of its CRC then, and the status is 2
-// whatever that CRC is: the build of Info-ZIP that macOS ships compares the
-// two after the error, and ends with 0 where they agree. The decompressor
-// is Go's: it refuses some damaged streams that Info-ZIP's inflates to
-// their end and reports for their CRC. The status is 2 from both, and the
-// line is another.
+// Deflated data that does not inflate, of either kind, is Info-ZIP's
+// "invalid compressed data to inflate" and status 2: a line of its own after
+// the member's under -t and when extracting, one line that ends with the
+// member's name where no line named it. Of data that inflates for a while,
+// what -p writes and what the member's file holds is the windows of 65536
+// bytes that were filled before it stopped, as with Info-ZIP; the file is
+// left, with its mode and its time. Nothing is said of its CRC then, and the
+// status is 2 whatever that CRC is: the build of Info-ZIP that macOS ships
+// compares the two after the error, and ends with 0 where they agree. The
+// decompressor of Deflate is Go's, and that of Deflate64 this module's: both
+// refuse some damaged streams that Info-ZIP's inflates to their end and
+// reports for their CRC, a match that reaches back before the first byte for
+// one. The status is 2 from both, and the line is another.
 //
 // An entry is created under its name without the bytes Info-ZIP leaves out
 // of one: those under a space, 127 and 255, which are out before the name's

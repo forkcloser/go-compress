@@ -18,6 +18,8 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"github.com/forkcloser/go-compress/internal/deflate64"
 )
 
 // A local header: its signature, and how long it is before its name; the
@@ -432,9 +434,12 @@ func sized(member *zip.File, read localHeader, out io.Writer) int {
 	return ExitWarning
 }
 
+// enhanced is the method of Deflate64, which archive/zip has no name for.
+const enhanced uint16 = 9
+
 // supported is whether there is a decompressor for a method.
 func supported(method uint16) bool {
-	return method == zip.Store || method == zip.Deflate
+	return method == zip.Store || method == zip.Deflate || method == enhanced
 }
 
 // aside is why Info-ZIP sets a member aside by its central header alone,
@@ -500,7 +505,7 @@ func (s *stream) Read(buf []byte) (int, error) {
 
 	// An error of the archive's own file is neither: it stays what it is.
 	var corrupt flate.CorruptInputError
-	if errors.As(err, &corrupt) || errors.Is(err, io.ErrUnexpectedEOF) {
+	if errors.As(err, &corrupt) || errors.Is(err, deflate64.ErrCorrupt) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return held, errInflate
 	}
 
@@ -513,8 +518,8 @@ func (s *stream) Read(buf []byte) (int, error) {
 // that names a method with no decompressor is an error of the data's first
 // read, once the member's file is made, as it is to Info-ZIP.
 //
-// One member's data is read at a time: the inflater is the archive's, and
-// the next member takes it.
+// One member's data is read at a time: the inflater of each kind is the
+// archive's, and the next member takes it.
 func (a *archive) content(member *zip.File) (*stream, error) {
 	if err := a.aside(member); err != nil {
 		return nil, err
@@ -539,6 +544,14 @@ func (a *archive) content(member *zip.File) (*stream, error) {
 		data.data, data.plain = packed, read.packed
 	case zip.Deflate:
 		data.data = a.inflate(packed)
+	case enhanced:
+		if a.inflater64 == nil {
+			a.inflater64 = deflate64.NewReader(packed)
+		} else {
+			a.inflater64.Reset(packed)
+		}
+
+		data.data = a.inflater64
 	}
 
 	return data, nil
