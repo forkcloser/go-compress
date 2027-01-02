@@ -10,8 +10,8 @@ import (
 	"github.com/forkcloser/go-compress/internal/unzipcmd"
 )
 
-// trio is an archive of three files, a directory and a file in it.
-func trio(t *testing.T) string {
+// fiveEntries is an archive of three files, a directory and a file in it.
+func fiveEntries(t *testing.T) string {
 	t.Helper()
 
 	zone := time.Local //nolint:gosmopolitan // the DOS fields are local time
@@ -48,7 +48,7 @@ func testedCounts() map[string]int {
 func TestContractTestCountsWhatItWasAskedFor(t *testing.T) {
 	t.Parallel()
 
-	archive := trio(t)
+	archive := fiveEntries(t)
 	whole := "No errors detected in compressed data of " + archive + ".\n"
 
 	if stdout := mustRun(t, "-t", archive); !strings.HasSuffix(stdout, whole) {
@@ -91,7 +91,7 @@ func TestContractTestCountsWhatItWasAskedFor(t *testing.T) {
 func TestContractInteropTestCount(t *testing.T) {
 	t.Parallel()
 
-	archive := trio(t)
+	archive := fiveEntries(t)
 	asked := []string{""}
 
 	for patterns := range testedCounts() {

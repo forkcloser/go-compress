@@ -21,12 +21,18 @@ const noArchiveIn = "  End-of-central-directory signature not found.  Either thi
 	"  latter case the central directory and zipfile comment will be found on\n" +
 	"  the last disk(s) of this archive.\n"
 
-// archive is an archive opened: its members, the file they are read from,
-// and the status its end record earns before any of them is looked at.
+// archive is an archive opened: its members, none when its directory is
+// not found; the file they are read from; its end record and where that
+// puts the directory; what stopped the reading of the directory before its
+// end; and the status the end record and the directory's place earn before
+// any member is looked at.
 type archive struct {
 	*zip.Reader
 
 	file   *os.File
+	end    ending
+	found  located
+	fault  fault
 	status int
 }
 
@@ -217,7 +223,7 @@ func try(name string, stdout, stderr io.Writer, quiet bool) (*archive, int) {
 		return nil, directory
 	}
 
-	found, end, err := open(name)
+	found, err := open(name)
 	if err != nil && !errors.Is(err, zip.ErrFormat) {
 		fmt.Fprintf(stderr, "error:  cannot open zipfile [ %s ]\n        %v\n", name, reason(err))
 
@@ -240,36 +246,67 @@ func try(name string, stdout, stderr io.Writer, quiet bool) (*archive, int) {
 		return nil, hollow
 	}
 
-	found.status = end.misplaced(stderr, name, found.file)
+	found.status = found.end.misplaced(stderr, name, found.found)
 
 	return found, sound
 }
 
-// open is the archive in a file, with its end record; the file is closed
-// when it holds none.
-func open(name string) (*archive, ending, error) {
+// open is the archive in a file; the file is closed when it holds none. A
+// file with an end record holds one: when archive/zip refuses its
+// directory, the members are those of the headers that read, and none when
+// the directory is not where it is looked for.
+func open(name string) (*archive, error) {
 	file, err := xos.Open(name)
 	if err != nil {
-		return nil, ending{}, err //nolint:wrapcheck // said with the name by the caller, the system's reason alone
+		return nil, err //nolint:wrapcheck // said with the name by the caller, the system's reason alone
 	}
 
 	info, err := file.Stat()
 	if err != nil {
 		_ = file.Close()
 
-		return nil, ending{}, err //nolint:wrapcheck // said with the name by the caller, the system's reason alone
+		return nil, err //nolint:wrapcheck // said with the name by the caller, the system's reason alone
 	}
+
+	found := &archive{file: file}
 
 	reader, err := newReader(file, info.Size())
-	if err != nil {
+	if err != nil && !refused(err) {
 		_ = file.Close()
 
-		return nil, ending{}, err // told apart by the caller: no archive, or a file that does not read
+		return nil, err // said with the name by the caller: a file that does not read
 	}
 
-	end, _ := readEnding(file, info.Size())
+	var ended bool
 
-	return &archive{Reader: reader, file: file}, end, nil
+	if found.end, ended = readEnding(file, info.Size()); !ended && err != nil {
+		_ = file.Close()
+
+		return nil, zip.ErrFormat
+	}
+
+	found.found = found.end.directory(file)
+
+	switch {
+	case found.found.lost || found.found.before:
+	case err == nil:
+		found.Reader = reader
+	default:
+		if found.Reader, found.fault, err = found.end.salvage(file, found.found); err != nil {
+			_ = file.Close()
+
+			return nil, zip.ErrFormat
+		}
+	}
+
+	return found, nil
+}
+
+// refused reports whether an error of archive/zip is of what the file
+// holds, not of reading it: the end of the file is one of those, plain when
+// the directory runs to it.
+func refused(err error) bool {
+	return errors.Is(err, zip.ErrFormat) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF)
 }
 
 // newReader is zip.NewReader. A name archive/zip calls insecure, when the

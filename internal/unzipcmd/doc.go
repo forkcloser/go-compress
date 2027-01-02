@@ -35,6 +35,21 @@
 // offset as written when bytes are unaccounted for. The run ends with that
 // status when nothing higher happens.
 //
+// An archive whose central directory does not read to the end its end
+// record counts is worked on as far as its headers read, as Info-ZIP works
+// on it. A directory that is at neither place, the offset moved or as
+// written, is said not to be found: the run on that archive ends there,
+// with status 3, and no other name is tried. A header whose signature is
+// not there, before the count is reached or once it is passed, is said by
+// its number in the directory, before the members ahead of it are worked
+// on, and the status is 3; a listing stops there without its totals.
+// Info-ZIP, testing or extracting, numbers it among the members it works
+// on. A header the file ends in is status 51 and no word, where Info-ZIP,
+// unless it lists, names the member before as the one with a bad name.
+// An archive whose end record counts no header, in a directory of no
+// length, is empty wherever the record puts that directory; Info-ZIP takes
+// it for empty at offset 0 alone, and elsewhere does not find it.
+//
 // unzip [-options] archive[.zip] [member ...] [-x member ...] [-d dir]:
 // extracts the archive, or the members named, under dir or the current
 // directory, through an os.Root so that no entry, however named or linked,
@@ -66,13 +81,16 @@
 //
 // Exit status is Info-ZIP's: 0, 1 after a warning (an entry skipped, an
 // archive without a member, which is that warning and nothing more), 2 when
-// an entry is damaged or the last name tried holds no archive, 5 when an
-// entry is encrypted, 9 when the archive cannot be found or read otherwise,
+// an entry is damaged or the last name tried holds no archive, 3 when the
+// central directory is not found or a header of it is not where one is
+// counted, 5 when an entry is encrypted, 9 when the archive cannot be found
+// or read otherwise,
 // 10 for a usage error, 11 when a member pattern matched nothing or the
-// patterns and excludes left no member to work on, 81 when an entry's
-// method is not supported. An exclude that took no member is cautioned of,
-// as a member pattern that matched nothing is, and changes no status; a
-// listing says nothing of either. Diagnostics go to standard error, but
+// patterns and excludes left no member to work on, 51 when the file ends
+// in a header of the central directory, 81 when an entry's method is not
+// supported. An exclude that took no member is cautioned of, as a member
+// pattern that matched nothing is, and changes no status; a listing says
+// nothing of either. Diagnostics go to standard error, but
 // under -t: what is wrong with the command line or the archive, and what
 // the test finds, its cautions included, goes to standard output with
 // the rest of its lines, as Info-ZIP's does.
