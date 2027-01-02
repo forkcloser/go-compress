@@ -69,9 +69,7 @@ func test(
 		summary = io.Discard
 	}
 
-	for file := range stopped.through(files, stdout) {
-		status = worse(status, found.checked(file, stdout))
-
+	for file := range found.read(stopped.through(files, stdout), stdout, &status) {
 		err := found.copyContent(io.Discard, file)
 		skip := skipped(stdout, file.Name, err, quiet)
 
@@ -165,9 +163,7 @@ func plural(count int) string {
 func pipe(files []*zip.File, found *archive, stdout, stderr io.Writer) int {
 	status := ExitOK
 
-	for file := range found.fault.through(files, stderr) {
-		status = worse(status, found.checked(file, stderr))
-
+	for file := range found.read(found.fault.through(files, stderr), stderr, &status) {
 		err := found.copyContent(stdout, file)
 		if err == nil {
 			continue
