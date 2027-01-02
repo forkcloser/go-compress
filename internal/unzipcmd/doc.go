@@ -112,6 +112,19 @@
 // names, with no decompressor for it, is Info-ZIP's "unknown compression
 // method" and status 1; extracting, the member's file is left empty.
 //
+// Deflated data that does not inflate is Info-ZIP's "invalid compressed
+// data to inflate" and status 2: a line of its own after the member's
+// under -t and when extracting, one line that ends with the member's name
+// where no line named it. Of data that inflates for a while, what -p writes
+// and what the member's file holds is the windows of 65536 bytes that were
+// filled before it stopped, as with Info-ZIP; the file is left, with its
+// mode and its time. Nothing is said of its CRC then, and the status is 2
+// whatever that CRC is: the build of Info-ZIP that macOS ships compares the
+// two after the error, and ends with 0 where they agree. The decompressor
+// is Go's: it refuses some damaged streams that Info-ZIP's inflates to
+// their end and reports for their CRC. The status is 2 from both, and the
+// line is another.
+//
 // An entry is created under its name without the bytes Info-ZIP leaves out
 // of one: those under a space, 127 and 255, which are out before the name's
 // parts are looked at. -^ keeps them. A file's name that ends with nothing

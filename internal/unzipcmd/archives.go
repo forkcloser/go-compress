@@ -35,7 +35,8 @@ const (
 // puts the directory; what stopped the reading of the directory before its
 // end; the status the end record and the directory's place earn before any
 // member is looked at; where each member's local header is, once one was
-// asked for; and what inflates its members' data, one after the other.
+// asked for; and what inflates its members' data, one after the other,
+// with the window that data is written from.
 type archive struct {
 	*zip.Reader
 
@@ -47,6 +48,7 @@ type archive struct {
 	places map[*zip.File]int64
 
 	inflater inflater
+	window   []byte
 }
 
 // What a name tried is.
