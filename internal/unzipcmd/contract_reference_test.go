@@ -33,6 +33,9 @@ func theirs(t *testing.T, args ...string) (status int, stdout, stderr string) {
 	var out, diag bytes.Buffer
 
 	cmd := exec.CommandContext(t.Context(), tool, args...)
+	// A UTF-8 locale: under another Info-ZIP writes a "?" for each byte of a
+	// character that is not ASCII, where this command writes the name.
+	cmd.Env = append(os.Environ(), "LC_ALL=C.UTF-8")
 	cmd.Stdout, cmd.Stderr = &out, &diag
 
 	if err := cmd.Run(); err != nil {

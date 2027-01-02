@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -43,6 +44,11 @@ const (
 	anyDirectory os.FileMode = 0o777
 	writeBits    os.FileMode = 0o222
 	ownerBits    os.FileMode = 0o700
+
+	// The bytes at and above a space that Info-ZIP leaves out of a name it
+	// creates, where the path separator is the slash.
+	deleteByte = 0x7f
+	lastByte   = 0xff
 )
 
 // The entries Info-ZIP skips rather than fails, in its words.
@@ -158,7 +164,7 @@ func (e *extractor) open(name string, file *zip.File) (io.ReadCloser, bool) {
 
 // entry extracts one entry: a directory, a symbolic link, or a file.
 func (e *extractor) entry(file *zip.File) {
-	name, ok := e.memberName(file.Name)
+	name, ok := e.memberName(file)
 	if !ok {
 		return
 	}
@@ -181,24 +187,28 @@ func (e *extractor) entry(file *zip.File) {
 }
 
 // memberName is where an entry lands: leading slashes and ".." components
-// dropped, each with Info-ZIP's warning, the base name alone under -j; an
-// empty result is nothing to extract, and an error when the slashes were
-// all of the name.
-func (e *extractor) memberName(raw string) (string, bool) {
-	name := strings.TrimLeft(raw, "/")
-	if name != raw {
-		e.warnf("warning:  stripped absolute path spec from %s", raw)
-	}
+// dropped, each with Info-ZIP's warning, the base name alone under -j, and
+// unless -^ without the bytes Info-ZIP leaves out of a name; an empty
+// result is nothing to extract, and an error when the slashes were all of
+// the name. A file's name that ends with nothing once those bytes are out
+// is Info-ZIP's error, after its directories are made.
+func (e *extractor) memberName(file *zip.File) (string, bool) {
+	raw := file.Name
 
-	// Info-ZIP's words for a name it has nothing of to convert.
-	if name == "" {
-		e.errorf("mapname:  conversion of  failed")
-
+	name, named := e.unrooted(raw)
+	if !named {
 		return "", false
 	}
 
+	// What follows the last slash, which for a directory is nothing.
 	if e.opts.junk {
-		name = path.Base(strings.TrimSuffix(name, "/"))
+		name = name[strings.LastIndex(name, "/")+1:]
+	}
+
+	// Before a part is looked at: a ".." with such a byte in it is a "..".
+	whole := name
+	if !e.opts.control {
+		name = printing(name)
 	}
 
 	parts := strings.Split(name, "/")
@@ -219,12 +229,62 @@ func (e *extractor) memberName(raw string) (string, bool) {
 		e.warnf("warning:  skipped \"../\" path component(s) in %s", raw)
 	}
 
+	if partless(name) && !partless(whole) {
+		if e.parents(strings.Join(kept, "/"), file) {
+			e.errorf("mapname:  conversion of %s failed", processed(file))
+		}
+
+		return "", false
+	}
+
 	name = strings.Trim(strings.Join(kept, "/"), "/")
 	if name == "" || name == "." {
 		return "", false
 	}
 
 	return name, true
+}
+
+// unrooted is a name without its leading slashes, with Info-ZIP's warning
+// when it had some; nothing left of it is Info-ZIP's error.
+func (e *extractor) unrooted(raw string) (string, bool) {
+	name := strings.TrimLeft(raw, "/")
+	if name != raw {
+		e.warnf("warning:  stripped absolute path spec from %s", raw)
+	}
+
+	// Info-ZIP's words for a name it has nothing of to convert.
+	if name == "" {
+		e.errorf("mapname:  conversion of  failed")
+
+		return "", false
+	}
+
+	return name, true
+}
+
+// partless reports whether a name ends with no part: a directory's, or no
+// name at all.
+func partless(name string) bool {
+	return name == "" || strings.HasSuffix(name, "/")
+}
+
+// printing is a name without the bytes Info-ZIP leaves out of one it
+// creates: those under a space and, where the path separator is the slash,
+// 127 and 255. Its build for Windows keeps those two.
+func printing(name string) string {
+	kept := make([]byte, 0, len(name))
+
+	for index := range len(name) {
+		char := name[index]
+		if char < ' ' || filepath.Separator == '/' && (char == deleteByte || char == lastByte) {
+			continue
+		}
+
+		kept = append(kept, char)
+	}
+
+	return string(kept)
 }
 
 // display is the name as Info-ZIP prints it: under the -d directory.

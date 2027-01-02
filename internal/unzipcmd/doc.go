@@ -72,7 +72,7 @@
 // unzip [-options] archive[.zip] [member ...] [-x member ...] [-d dir]:
 // extracts the archive, or the members named, under dir or the current
 // directory, through an os.Root so that no entry, however named or linked,
-// lands outside it. Options: -q, -o, -n, -d, -l, -t, -p, -j, -x, -h. Member
+// lands outside it. Options: -q, -o, -n, -d, -l, -t, -p, -j, -x, -^, -h. Member
 // patterns take "*", "?", a bracket list ("[a-f]", "[!abc]") and a backslash
 // that makes the next character itself, "*" matching across "/", as
 // Info-ZIP's do.
@@ -87,6 +87,14 @@
 // read at all, its data encrypted (there is no password to ask for) or its
 // method one there is no decompressor for, is skipped before anything in
 // its place is touched.
+//
+// An entry is created under its name without the bytes Info-ZIP leaves out
+// of one: those under a space, 127 and 255, which are out before the name's
+// parts are looked at. -^ keeps them. A file's name that ends with nothing
+// once they are out is not extracted, which is Info-ZIP's error for it and
+// status 2, after its directories are made. Where the backslash separates
+// the elements of a path the rule is that of Info-ZIP's build for Windows:
+// 127 and 255 stay, and -^ is no option.
 //
 // A symbolic link is made once every entry is in place, as Info-ZIP makes
 // it; until then a file holds its target, so nothing is extracted through
