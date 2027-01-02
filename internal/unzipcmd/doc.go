@@ -95,6 +95,14 @@
 // data is made a directory all the same, and its data is tested by -t and
 // written by -p like a file's, as Info-ZIP does.
 //
+// A member whose local header gives it another name than the central
+// directory does is worked on under the directory's, after Info-ZIP's two
+// lines for it and with status 1, whenever its data is read: tested,
+// written by -p or extracted, quiet or not. The two are compared up to
+// their first NUL byte. Nothing is said of a local header that has no
+// name, or of a member skipped for its method, whose local header Info-ZIP
+// does not read.
+//
 // An entry is created under its name without the bytes Info-ZIP leaves out
 // of one: those under a space, 127 and 255, which are out before the name's
 // parts are looked at. -^ keeps them. A file's name that ends with nothing

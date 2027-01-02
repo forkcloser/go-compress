@@ -33,8 +33,9 @@ const (
 // archive is an archive opened: its members, none when its directory is
 // not found; the file they are read from; its end record and where that
 // puts the directory; what stopped the reading of the directory before its
-// end; and the status the end record and the directory's place earn before
-// any member is looked at.
+// end; the status the end record and the directory's place earn before any
+// member is looked at; and where each member's local header is, once one
+// was asked for.
 type archive struct {
 	*zip.Reader
 
@@ -43,6 +44,7 @@ type archive struct {
 	found  located
 	fault  fault
 	status int
+	places map[*zip.File]int64
 }
 
 // What a name tried is.
