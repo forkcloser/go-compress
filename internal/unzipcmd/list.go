@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/forkcloser/go-compress/internal/ziptime"
 )
@@ -144,10 +143,6 @@ func pipe(files []*zip.File, stopped fault, stdout, stderr io.Writer) int {
 	status := ExitOK
 
 	for file := range stopped.through(files, stderr) {
-		if strings.HasSuffix(file.Name, "/") {
-			continue
-		}
-
 		err := copyContent(stdout, file)
 		if err == nil {
 			continue
