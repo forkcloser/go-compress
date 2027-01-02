@@ -89,7 +89,9 @@
 // its place is touched.
 //
 // A member's name ends at its first NUL byte, as it does to Info-ZIP, in
-// what is listed, tested, matched and created alike.
+// what is listed, tested, matched and created alike. An entry is a
+// directory when its name ends with a slash, and a file otherwise, whatever
+// its mode says: Info-ZIP goes by the name.
 //
 // An entry is created under its name without the bytes Info-ZIP leaves out
 // of one: those under a space, 127 and 255, which are out before the name's
