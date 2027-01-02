@@ -81,7 +81,7 @@ func TestContractATestSaysEverythingOnStandardOutput(t *testing.T) {
 	}
 
 	// Of several things refused, the first is the one named, as before.
-	for _, args := range [][]string{{"-l", "-Yd"}, {"-l", "-Y", "--no-such"}, {"-l", "-YZ"}, {"-t", "-Y", "-Z", archive}} {
+	for _, args := range [][]string{{"-l", "-Y", "--no-such"}, {"-l", "-YZ"}, {"-t", "-Y", "-Z", archive}} {
 		_, stdout, stderr := run(t, args...)
 		if first, _, _ := strings.Cut(stdout+stderr, "\n"); first != "unzip:  invalid option -- 'Y'" {
 			t.Errorf("unzip %v: first line %q", args, first)

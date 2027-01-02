@@ -19,6 +19,10 @@ modifiers:
 
 var errUsage = errors.New("invalid option")
 
+// errNoExdir is Info-ZIP's refusal of a -d with no directory. It ends the
+// reading where it stands, and is said alone, without the usage.
+var errNoExdir = errors.New("must specify directory to which to extract with -d option")
+
 type options struct {
 	quiet     bool
 	quieter   bool // -q more than once
@@ -57,6 +61,10 @@ func parse(args []string) (*options, error) {
 			refused = first(refused, fmt.Errorf("%w -- '%s'", errUsage, arg))
 		case len(arg) > 1 && arg[0] == '-':
 			consumed, err := opts.cluster(arg[1:], rest)
+			if errors.Is(err, errNoExdir) {
+				return opts, err
+			}
+
 			refused = first(refused, err)
 
 			rest = rest[consumed:]
@@ -88,7 +96,7 @@ func (o *options) operands(words []string) error {
 
 			index++
 			if index == len(words) {
-				return fmt.Errorf("%w: -d requires a directory", errUsage)
+				return errNoExdir
 			}
 
 			o.exdir = words[index]
@@ -115,7 +123,10 @@ func first(earlier, later error) error {
 
 // cluster applies a run of short options; -d takes the rest of the cluster
 // or the next word as the directory, and the result is how many following
-// words were consumed, with the first letter refused.
+// words were consumed, with the first letter refused. Before the archive's
+// name the next word is no directory when it begins with "-": it is taken
+// for the option it looks like, and the -d for one left without its
+// directory.
 func (o *options) cluster(letters string, following []string) (int, error) {
 	var refused error
 
@@ -148,8 +159,8 @@ func (o *options) cluster(letters string, following []string) (int, error) {
 				return 0, refused
 			}
 
-			if len(following) == 0 {
-				return 0, first(refused, fmt.Errorf("%w: -d requires a directory", errUsage))
+			if len(following) == 0 || strings.HasPrefix(following[0], "-") {
+				return 0, errNoExdir
 			}
 
 			o.exdir = following[0]

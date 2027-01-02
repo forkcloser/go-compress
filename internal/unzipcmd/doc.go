@@ -16,7 +16,9 @@
 // patterns take "*", "?", a bracket list ("[a-f]", "[!abc]") and a backslash
 // that makes the next character itself, "*" matching across "/", as
 // Info-ZIP's do.
-// Anything else is a usage error. Without -o or -n, a file that exists is
+// Anything else is a usage error, and so is a -d without its directory:
+// the last word, or before the archive's name a -d whose next word begins
+// with "-". Without -o or -n, a file that exists is
 // left alone and reported, where Info-ZIP would ask; with both, -n is the
 // one and -o is ignored, with Info-ZIP's caution, as is a -d given with -l,
 // -t or -p, which extract nothing. An entry that cannot be
