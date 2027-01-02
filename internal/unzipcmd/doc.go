@@ -112,6 +112,13 @@
 // names, with no decompressor for it, is Info-ZIP's "unknown compression
 // method" and status 1; extracting, the member's file is left empty.
 //
+// A member its local header gives as stored, and of another length than
+// its data has, is read at the data's length after Info-ZIP's two lines
+// for it, and the status is 1, whenever its data is read. The lengths are
+// the ones the member is read by. An encrypted member's data is twelve
+// bytes shorter than what holds it, and the lines come before the one
+// that skips it.
+//
 // Deflated data that does not inflate is Info-ZIP's "invalid compressed
 // data to inflate" and status 2: a line of its own after the member's
 // under -t and when extracting, one line that ends with the member's name

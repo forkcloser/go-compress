@@ -32,6 +32,15 @@ const (
 const mismatched = "%s:  mismatching \"local\" filename (%s),\n" +
 	"         continuing with \"central\" filename version\n"
 
+// unequal is Info-ZIP's two lines for a stored member whose local header
+// gives its data another length than the data has.
+const unequal = "%s:  ucsize %d <> csize %d for STORED entry\n" +
+	"         continuing with \"compressed\" size value\n"
+
+// keyLength is how many bytes of an encrypted member's data are not its
+// own.
+const keyLength = 12
+
 // errUnknown is Info-ZIP's words for a member whose local header names a
 // method there is no decompressor for, where the central directory names
 // one there is.
@@ -53,22 +62,23 @@ const (
 // it.
 const window = 1 << 16
 
-// localHeader is what a member's local header says of it: its name, its method,
-// the CRC of its data, how many bytes of the archive hold that data, and
-// where they begin.
+// localHeader is what a member's local header says of it: its name, its
+// method, the CRC of its data, how many bytes of the archive hold that
+// data and how many it is once read, and where it begins.
 type localHeader struct {
 	name   string
 	method uint16
 	crc    uint32
 	packed uint64
+	plain  uint64
 	data   int64
 }
 
 // local reads a member's local header, where the central directory puts
-// it. The CRC and the length are the central directory's when the local
-// header's own flags leave them to what follows the data, as Info-ZIP
-// takes them; a length of thirty-two ones is in the header's zip64 field,
-// after the other size when that is there too.
+// it. The CRC and the two lengths are the central directory's when the
+// local header's own flags leave them to what follows the data, as
+// Info-ZIP takes them; a length of thirty-two ones is in the header's
+// zip64 field, the data's own first.
 func (a *archive) local(member *zip.File) (localHeader, error) {
 	if a.places == nil {
 		a.places = a.locals()
@@ -100,17 +110,19 @@ func (a *archive) local(member *zip.File) (localHeader, error) {
 		method: binary.LittleEndian.Uint16(fixed[8:]),
 		crc:    binary.LittleEndian.Uint32(fixed[14:]),
 		packed: uint64(binary.LittleEndian.Uint32(fixed[18:])),
+		plain:  uint64(binary.LittleEndian.Uint32(fixed[22:])),
 		data:   place + localLength + int64(len(rest)),
 	}
 
 	if binary.LittleEndian.Uint16(fixed[6:])&descriptorFlag != 0 {
-		read.crc, read.packed = member.CRC32, member.CompressedSize64
+		read.crc, read.packed, read.plain = member.CRC32, member.CompressedSize64, member.UncompressedSize64
 
 		return read, nil
 	}
 
 	field := wideField(rest[name:])
-	if binary.LittleEndian.Uint32(fixed[22:]) == math.MaxUint32 && len(field) >= 8 {
+	if read.plain == math.MaxUint32 && len(field) >= 8 {
+		read.plain = binary.LittleEndian.Uint64(field)
 		field = field[8:]
 	}
 
@@ -121,24 +133,55 @@ func (a *archive) local(member *zip.File) (localHeader, error) {
 	return read, nil
 }
 
-// named says Info-ZIP's two lines when a member's local header gives it
-// another name than the directory does, and is the status that earns: a
-// warning. Both names end at their first NUL byte, and a local header with
-// no name at all gives none to compare. Nothing is said of a local header
-// that does not read, or of a member skipped for its method, whose local
-// header Info-ZIP does not read.
-func (a *archive) named(member *zip.File, out io.Writer) int {
+// checked says what Info-ZIP says of a member's local header before it
+// reads the member's data, of its name and then of its lengths, and is the
+// status that earns. Nothing is said of a local header that does not read,
+// or of a member skipped for its method, whose local header Info-ZIP does
+// not read.
+func (a *archive) checked(member *zip.File, out io.Writer) int {
 	read, err := a.local(member)
-	if err != nil || read.name == "" || !supported(member.Method) {
+	if err != nil || !supported(member.Method) {
 		return ExitOK
 	}
 
+	return worse(named(member, read, out), sized(member, read, out))
+}
+
+// named says Info-ZIP's two lines when a member's local header gives it
+// another name than the directory does, and is the status that earns: a
+// warning. Both names end at their first NUL byte, and a local header with
+// no name at all gives none to compare.
+func named(member *zip.File, read localHeader, out io.Writer) int {
 	local, _, _ := strings.Cut(read.name, "\x00")
-	if local == member.Name {
+	if read.name == "" || local == member.Name {
 		return ExitOK
 	}
 
 	fmt.Fprintf(out, mismatched, member.Name, local)
+
+	return ExitWarning
+}
+
+// sized says Info-ZIP's two lines when a local header that gives a member
+// as stored gives its data another length than the data has, and is the
+// status that earns: a warning. An encrypted member's data is the shorter
+// by its key, and of fewer bytes than a key that is a length below zero,
+// which Info-ZIP writes as the number it wraps to.
+func sized(member *zip.File, read localHeader, out io.Writer) int {
+	if read.method != zip.Store {
+		return ExitOK
+	}
+
+	held := read.packed
+	if member.Flags&encryptedFlag != 0 {
+		held -= keyLength
+	}
+
+	if read.plain == held {
+		return ExitOK
+	}
+
+	fmt.Fprintf(out, unequal, member.Name, read.plain, held)
 
 	return ExitWarning
 }

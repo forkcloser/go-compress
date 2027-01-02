@@ -25,13 +25,14 @@ type reading struct {
 
 // twoHeaded is one member "m" over those bytes, each of its two headers
 // saying of them what its change makes of the plain truth for stored
-// data, and the local one carrying that extra field. It is a file unless
-// it has a mode.
+// data, and the local one carrying that extra field, and that name when
+// it has another. It is a file unless it has a mode.
 type twoHeaded struct {
 	data           string
 	central, local func(*reading)
 	extra          []byte
 	mode           uint32
+	localName      string
 }
 
 // archive writes the member's archive, by hand: archive/zip writes two
@@ -51,7 +52,7 @@ func (m twoHeaded) archive(t *testing.T) (archive, dir string) {
 		m.local(&local)
 	}
 
-	common := func(to []byte, said reading, extra int) []byte {
+	common := func(to []byte, said reading, name, extra int) []byte {
 		to = binary.LittleEndian.AppendUint16(to, 20)
 		to = binary.LittleEndian.AppendUint16(to, said.flags)
 		to = binary.LittleEndian.AppendUint16(to, said.method)
@@ -60,15 +61,15 @@ func (m twoHeaded) archive(t *testing.T) (archive, dir string) {
 		to = binary.LittleEndian.AppendUint32(to, said.crc)
 		to = binary.LittleEndian.AppendUint32(to, said.packed)
 		to = binary.LittleEndian.AppendUint32(to, said.plain)
-		to = binary.LittleEndian.AppendUint16(to, 1)
+		to = binary.LittleEndian.AppendUint16(to, uint16(name))
 
 		return binary.LittleEndian.AppendUint16(to, uint16(extra))
 	}
 
-	body := common([]byte("PK\x03\x04"), local, len(m.extra))
-	body = slices.Concat(body, []byte("m"), m.extra, []byte(m.data))
+	body := common([]byte("PK\x03\x04"), local, len(cmp.Or(m.localName, "m")), len(m.extra))
+	body = slices.Concat(body, []byte(cmp.Or(m.localName, "m")), m.extra, []byte(m.data))
 
-	directory := common([]byte("PK\x01\x02\x1e\x03"), central, 0)
+	directory := common([]byte("PK\x01\x02\x1e\x03"), central, 1, 0)
 	directory = append(directory, 0, 0, 0, 0, 0, 0)
 	directory = binary.LittleEndian.AppendUint32(directory, cmp.Or(m.mode, 0o100644)<<16)
 	directory = binary.LittleEndian.AppendUint32(directory, 0)
@@ -182,7 +183,9 @@ func TestContractAWideSizeIsTheNextValueOfItsField(t *testing.T) {
 		{
 			name: "the second value is the length", extra: wideSizes(3, 5),
 			status: unzipcmd.ExitError, stdout: "dat",
-			stderr: "m                       bad CRC 9b11552d  (should be e6c1c582)\n",
+			stderr: "m:  ucsize 5 <> csize 3 for STORED entry\n" +
+				"         continuing with \"compressed\" size value\n" +
+				"m                       bad CRC 9b11552d  (should be e6c1c582)\n",
 		},
 	} {
 		archive, _ := twoHeaded{
