@@ -16,6 +16,7 @@ const helpText = `Usage: unzip [-opts[modifiers]] file[.zip] [list] [-x xlist] [
 modifiers:
   -n  never overwrite existing files -q  quiet mode (-qq => quieter)
   -o  overwrite files WITHOUT prompting -j  junk paths (do not make directories)
+  -V  retain VMS version numbers
 `
 
 var errUsage = errors.New("invalid option")
@@ -43,6 +44,7 @@ type options struct {
 	pipe      bool
 	junk      bool
 	control   bool // -^
+	versions  bool // -V
 	help      bool
 	exdir     string
 	archive   string
@@ -163,6 +165,8 @@ func (o *options) cluster(letters string, following []string) (int, error) {
 			o.junk = true
 		case 'h':
 			o.help = true
+		case 'V':
+			o.versions = true
 		case 'x':
 			// Extraction, which is what is done unasked: the list of
 			// excludes begins at an "-x" after the archive's name.

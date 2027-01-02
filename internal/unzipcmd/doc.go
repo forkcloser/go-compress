@@ -72,10 +72,10 @@
 // unzip [-options] archive[.zip] [member ...] [-x member ...] [-d dir]:
 // extracts the archive, or the members named, under dir or the current
 // directory, through an os.Root so that no entry, however named or linked,
-// lands outside it. Options: -q, -o, -n, -d, -l, -t, -p, -j, -x, -^, -h. Member
-// patterns take "*", "?", a bracket list ("[a-f]", "[!abc]") and a backslash
-// that makes the next character itself, "*" matching across "/", as
-// Info-ZIP's do.
+// lands outside it. Options: -q, -o, -n, -d, -l, -t, -p, -j, -x, -^, -V,
+// -h. Member patterns take "*", "?", a bracket list ("[a-f]", "[!abc]") and
+// a backslash that makes the next character itself, "*" matching across
+// "/", as Info-ZIP's do.
 // Anything else is a usage error, and so is a -d without its directory:
 // the last word, or before the archive's name a -d whose next word begins
 // with "-", or a -d whose directory is the empty word. So is a second -d
@@ -97,9 +97,13 @@
 // on its line, without it. A file whose name, or the last part of it, is "."
 // or ".." is created as "_" or "__", as Info-ZIP creates it where the slash
 // separates the elements of a path; here it is so on every system, where
-// Info-ZIP's build for Windows has no such rule. Where the backslash
-// separates the elements of a path the rule for the bytes is that of that
-// build: 127 and 255 stay, and -^ is no option.
+// Info-ZIP's build for Windows has no such rule. A semicolon that digits
+// alone follow, or nothing, at the end of a file's name is a VMS version
+// number, which Info-ZIP cuts before it looks for those two names: "f;1" is
+// created as "f", and ";1" is a name that ends with nothing. -V keeps it,
+// and one in a directory's name stays. Where the backslash separates the
+// elements of a path the rule for the bytes is that of Info-ZIP's build for
+// Windows: 127 and 255 stay, and -^ is no option.
 //
 // A symbolic link is made once every entry is in place, as Info-ZIP makes
 // it; until then a file holds its target, so nothing is extracted through
