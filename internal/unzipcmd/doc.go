@@ -204,7 +204,12 @@
 //
 // A symbolic link is made once every entry is in place, as Info-ZIP makes
 // it; until then a file holds its target, so nothing is extracted through
-// a link the archive brought: an entry named through one is an error.
+// a link the archive brought: an entry named through one is an error. A
+// link whose target has another CRC than its header's is made all the
+// same, and the CRC is said as a file's is, status 2. One whose target does
+// not inflate is not made: after the lines for such data comes Info-ZIP's
+// "warning:  symbolic link (name) failed", and the file that was to hold
+// the target is left, empty, as Info-ZIP leaves it.
 //
 // What the system refuses to create is said in Info-ZIP's words, the
 // system's reason under them, and ends with Info-ZIP's status for it: 50
