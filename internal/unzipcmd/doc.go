@@ -96,7 +96,10 @@
 // and one that is encrypted too is skipped for its method. Info-ZIP reads
 // headers until it has 16384 members to work on, works on those, and goes
 // on: in a larger archive the lines come before the members of each such
-// block.
+// block. The line names the method as Info-ZIP names those it knows,
+// "`bzip2' method not supported", and gives the number of any other,
+// "unsupported compression method 99". Three of the methods so named
+// Info-ZIP reads and this command does not: shrink, implode and deflate64.
 //
 // A member's name ends at its first NUL byte, as it does to Info-ZIP, in
 // what is listed, tested, matched and created alike. An entry is a
