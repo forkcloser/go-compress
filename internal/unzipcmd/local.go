@@ -56,6 +56,10 @@ const (
 	overlong  = "%s:  bad %s length (local)"
 )
 
+// recompensating is what Info-ZIP says when it looks for a local header
+// again with the offsets moved another way.
+const recompensating = "  (attempting to re-compensate)\n"
+
 // unread is a local header that does not read: Info-ZIP's line for it,
 // which follows the member's number when it is numbered, and the status it
 // earns.
@@ -112,11 +116,7 @@ type localHeader struct {
 // one that field is too short for. The field is its own bytes: Info-ZIP
 // goes on into those of the field after it.
 func (a *archive) local(member *zip.File) (localHeader, error) {
-	if a.places == nil {
-		a.places = a.locals()
-	}
-
-	place, known := a.places[member]
+	place, known := a.heads[member]
 	if !known {
 		return localHeader{}, zip.ErrFormat
 	}
@@ -173,25 +173,11 @@ func (a *archive) local(member *zip.File) (localHeader, error) {
 // what is missing of a header from the one before, and names the member
 // before. None of that is followed.
 func (a *archive) header(member *zip.File, place int64) (fixed, rest []byte, err error) {
-	switch block := place &^ (sought - 1); {
-	case place < 0:
-		return nil, nil, zip.ErrFormat
-	case block >= a.length:
-		return nil, nil, &unread{fmt.Sprintf(misplaced, "lseek", block), true, ExitFormat}
-	case place >= a.length:
-		return nil, nil, &unread{fmt.Sprintf(misplaced, "EOF", place), true, ExitFormat}
-	}
-
 	fixed = make([]byte, localLength)
 
 	there, err := a.file.ReadAt(fixed, place)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, nil, err //nolint:wrapcheck // worded by the caller
-	}
-
-	// Fewer than four bytes of one are none: what was not read is zeros.
-	if string(fixed[:len(localSignature)]) != localSignature {
-		return nil, nil, &unread{fmt.Sprintf(misplaced, "local header sig", place), true, ExitError}
 	}
 
 	if there < localLength {
@@ -257,6 +243,11 @@ func (a *archive) checked(member *zip.File, out io.Writer) (status int, readable
 
 	a.worked++
 
+	status, found := a.find(member, out)
+	if !found {
+		return status, false
+	}
+
 	read, err := a.local(member)
 
 	var gone *unread
@@ -269,18 +260,136 @@ func (a *archive) checked(member *zip.File, out io.Writer) (status int, readable
 
 		fmt.Fprintln(out, gone.line)
 
-		return gone.status, false
+		return worse(status, gone.status), false
 	case err != nil:
-		return ExitOK, true
+		return status, true
 	}
 
 	if read.short {
 		fmt.Fprint(out, shortField)
 
-		status = ExitWarning
+		status = worse(status, ExitWarning)
 	}
 
 	return worse(status, worse(named(member, read, out), sized(member, read, out))), true
+}
+
+// find looks for a member's local header as Info-ZIP does, says what it
+// says on the way, and is the status that earns and whether a header is
+// there. The place is the offset the directory gives, moved as far as the
+// end record misplaces the directory. Where no header is there, and the
+// member is the first worked on, the offsets are tried as they are
+// written, and stay so for the members after it; where one of those has
+// no header either, they are moved again, and stay moved. No other member
+// is looked for twice.
+func (a *archive) find(member *zip.File, out io.Writer) (status int, found bool) {
+	if a.places == nil {
+		a.places, a.heads, a.moved = a.locals(), make(map[*zip.File]int64, len(a.File)), a.found.shift
+	}
+
+	offset, known := a.places[member]
+	if !known {
+		return ExitOK, true
+	}
+
+	place := offset + a.moved
+
+	if place < 0 {
+		fmt.Fprintf(out, beforeStart, a.file.Name(), report)
+
+		if a.worked != 1 || a.moved == 0 {
+			return ExitFormat, false
+		}
+
+		fmt.Fprint(out, recompensating)
+
+		a.undone, a.moved, place, status = a.moved, 0, offset, ExitError
+
+		if place < 0 {
+			fmt.Fprintf(out, beforeStart, a.file.Name(), report)
+
+			return ExitFormat, false
+		}
+	}
+
+	gone := a.unheaded(place)
+	if gone == nil {
+		a.heads[member] = place
+
+		return status, true
+	}
+
+	fmt.Fprintf(out, "file #%d:  %s\n", a.worked, gone.line)
+
+	// A place the file does not reach is not tried again.
+	if gone.status != ExitError || !a.again() {
+		return gone.status, false
+	}
+
+	fmt.Fprint(out, recompensating)
+
+	if a.moved != 0 {
+		a.undone, a.moved = a.moved, 0
+	} else {
+		a.moved = a.undone
+	}
+
+	second := offset + a.moved
+	if second < 0 {
+		fmt.Fprintf(out, beforeStart, a.file.Name(), report)
+
+		return ExitFormat, false
+	}
+
+	// Of the second place Info-ZIP says the first: the number in its line
+	// is the one it has already given.
+	switch missing := a.unheaded(second); {
+	case missing == nil:
+		a.heads[member] = second
+
+		return ExitError, true
+	case missing.status == ExitError:
+		fmt.Fprintf(out, "file #%d:  %s\n", a.worked, gone.line)
+	default:
+		fmt.Fprintf(out, "file #%d:  "+misplaced+"\n", a.worked, "EOF", place)
+	}
+
+	return ExitFormat, false
+}
+
+// again is whether Info-ZIP looks a second time for a local header it did
+// not find: for the first member worked on when the offsets are moved, and
+// for a later one when they were and are not any more.
+func (a *archive) again() bool {
+	if a.moved != 0 {
+		return a.worked == 1
+	}
+
+	return a.undone != 0
+}
+
+// unheaded is Info-ZIP's line for a place where it finds no local header,
+// or nothing where there is one: a place in a block of the file that is
+// past its end or does not read, a place past its end, no signature.
+func (a *archive) unheaded(place int64) *unread {
+	switch block := place &^ (sought - 1); {
+	case block >= a.length:
+		return &unread{fmt.Sprintf(misplaced, "lseek", block), true, ExitFormat}
+	case place >= a.length:
+		return &unread{fmt.Sprintf(misplaced, "EOF", place), true, ExitFormat}
+	}
+
+	// Fewer than four bytes of one are none: what was not read is zeros.
+	signature := make([]byte, len(localSignature))
+
+	switch _, err := a.file.ReadAt(signature, place); {
+	case err != nil && !errors.Is(err, io.EOF):
+		return &unread{fmt.Sprintf(misplaced, "lseek", place&^(sought-1)), true, ExitFormat}
+	case string(signature) != localSignature:
+		return &unread{fmt.Sprintf(misplaced, "local header sig", place), true, ExitError}
+	}
+
+	return nil
 }
 
 // named says Info-ZIP's two lines when a member's local header gives it
@@ -451,8 +560,8 @@ func (a *archive) inflate(packed io.Reader) io.Reader {
 	return fresh
 }
 
-// locals is where each member's local header is: the offset its header in
-// the central directory gives, moved as every offset of the archive is.
+// locals is where the central directory puts each member's local header:
+// the offset its header there gives, as it is written.
 // The directory is read header by header from where it was found, in the
 // order archive/zip gives the members in; where a header does not read,
 // the members from it on have no place.
@@ -474,9 +583,7 @@ func (a *archive) locals() map[*zip.File]int64 {
 			break
 		}
 
-		if offset, known := offset64(fixed, rest[name:name+extra]); known {
-			places[member] = offset + a.found.shift
-		}
+		places[member] = offset64(fixed, rest[name:name+extra])
 	}
 
 	return places
@@ -486,11 +593,12 @@ func (a *archive) locals() map[*zip.File]int64 {
 // central directory gives it: in thirty-two bits, or when those are all
 // ones in the header's zip64 field, after the two sizes that are there for
 // the same reason. A header that leaves it to a field it does not have
-// gives the thirty-two ones, as it does to Info-ZIP.
-func offset64(fixed, extra []byte) (int64, bool) {
+// gives the thirty-two ones, as it does to Info-ZIP, to which one whose
+// sixty-fourth bit is set is a negative offset.
+func offset64(fixed, extra []byte) int64 {
 	offset := binary.LittleEndian.Uint32(fixed[42:])
 	if offset != math.MaxUint32 {
-		return int64(offset), true
+		return int64(offset)
 	}
 
 	field, _ := wideField(extra)
@@ -503,15 +611,10 @@ func offset64(fixed, extra []byte) (int64, bool) {
 	}
 
 	if len(field) < 8 {
-		return math.MaxUint32, true
+		return math.MaxUint32
 	}
 
-	wide := binary.LittleEndian.Uint64(field)
-	if wide > math.MaxInt64 {
-		return 0, false
-	}
-
-	return int64(wide), true
+	return int64(binary.LittleEndian.Uint64(field)) // #nosec G115 -- the bits as they are: Info-ZIP's offset is signed
 }
 
 // wideField is what the first zip64 field among a header's extra ones

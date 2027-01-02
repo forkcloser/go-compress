@@ -319,6 +319,10 @@ func (e ending) directory(file io.ReaderAt) located {
 	return located{lost: true, past: err != nil}
 }
 
+// beforeStart is Info-ZIP's line for a place before the file's first byte,
+// which report follows.
+const beforeStart = "error [%s]:  attempt to seek before beginning of zipfile\n%s"
+
 // report is what Info-ZIP adds to a line that says the archive is damaged.
 const report = "  (please check that you have transferred or created the zipfile in the\n" +
 	"  appropriate BINARY mode and that you have compiled UnZip properly)\n"
@@ -369,7 +373,7 @@ func (e ending) misplaced(out io.Writer, name string, found located) int {
 
 	switch {
 	case found.before:
-		fmt.Fprintf(out, "error [%s]:  attempt to seek before beginning of zipfile\n%s", name, report)
+		fmt.Fprintf(out, beforeStart, name, report)
 
 		return ExitFormat
 	case found.lost:

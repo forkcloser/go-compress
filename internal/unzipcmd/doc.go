@@ -146,6 +146,22 @@
 // are no signature, a header in part is a bad one, a name in part has a bad
 // length, and the name in a line is the member's own.
 //
+// Where the end record does not put the directory where it is, every
+// offset is moved by the difference, as Info-ZIP moves it, and a local
+// header that is not where that sends is looked for a second time, after
+// "  (attempting to re-compensate)": at the offset as it is written when
+// the member is the first one worked on, and the members after it are then
+// looked for at theirs as written; at the offset moved again when a later
+// member is not there, and the members after that one are looked for at
+// theirs moved. No other member is looked for twice. A member found the
+// second time is read, status 2; one that is at neither place is status 3,
+// after the first line said once more. A place before the first byte of
+// the file is "error [archive]:  attempt to seek before beginning of
+// zipfile", status 3, and is looked for again as written when the member
+// is the first. An offset of sixty-four bits whose highest bit is set is
+// such a place, as it is to Info-ZIP, which reads the offset as a signed
+// number.
+//
 // A member's data is read as its local header says, as Info-ZIP reads it:
 // by that header's method, over as many bytes as its compressed size
 // counts, and against its CRC, whatever the central directory says of the

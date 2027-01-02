@@ -34,9 +34,11 @@ const (
 // not found; the file they are read from; its end record and where that
 // puts the directory; what stopped the reading of the directory before its
 // end; the status the end record and the directory's place earn before any
-// member is looked at; where each member's local header is, once one was
-// asked for; and what inflates its members' data, one after the other,
-// with the window that data is written from.
+// member is looked at; where the directory puts each member's local
+// header and where the header was found, once one was asked for, with how
+// far every offset is moved now, and how far it was before that was
+// undone; and what inflates its members' data, one after the other, with
+// the window that data is written from.
 type archive struct {
 	*zip.Reader
 
@@ -47,7 +49,10 @@ type archive struct {
 	status int
 	length int64
 	places map[*zip.File]int64
+	heads  map[*zip.File]int64
 	worked int
+
+	moved, undone int64
 
 	// asks is whether Info-ZIP asks before it writes a member that needs
 	// VMS to extract: when it does not test, and was not told to replace
