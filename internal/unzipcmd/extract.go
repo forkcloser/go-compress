@@ -108,8 +108,6 @@ func (methodError) Is(target error) bool {
 //nolint:mnd // the numbers are the methods' own, as a header gives them
 func methodName(method uint16) string {
 	switch method {
-	case 1:
-		return "shrink"
 	case 2, 3, 4, 5:
 		return "reduce"
 	case 6:
@@ -627,8 +625,11 @@ func (e *extractor) write(name string, file *zip.File, mode os.FileMode, data *s
 // verb is Info-ZIP's word for what it does to a member's data, by the
 // method its local header names.
 func verb(method uint16) string {
-	if method == zip.Store {
+	switch method {
+	case zip.Store:
 		return "extracting"
+	case shrunk:
+		return "unshrinking"
 	}
 
 	return "inflating"

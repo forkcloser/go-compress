@@ -110,19 +110,19 @@
 // takes no answer: the member is set aside, as Info-ZIP sets it aside when
 // nothing answers, and counted with those skipped, status 81.
 //
-// The methods read are those of a member that is stored, deflated, or
-// written by Deflate64: 0, 8 and 9. A member skipped for its version or its
-// method is set aside where Info-ZIP sets it aside, as it reads the headers
-// of the central directory and before it works on a member: its line comes
-// before those of the other members, wherever it stands among them. It is
-// skipped by its header alone, whatever it is: a directory is not made,
+// The methods read are those of a member that is stored, shrunk, deflated,
+// or written by Deflate64: 0, 1, 8 and 9. A member skipped for its version
+// or its method is set aside where Info-ZIP sets it aside, as it reads the
+// headers of the central directory and before it works on a member: its line
+// comes before those of the other members, wherever it stands among them. It
+// is skipped by its header alone, whatever it is: a directory is not made,
 // nothing is said of its name, and one that is encrypted too is set aside.
 // Info-ZIP reads headers until it has 16384 members to work on, works on
 // those, and goes on: in a larger archive the lines come before the members
 // of each such block. The line names the method as Info-ZIP names those it
 // knows, "`bzip2' method not supported", and gives the number of any other,
-// "unsupported compression method 99". Two of the methods so named Info-ZIP
-// reads and this command does not: shrink and implode.
+// "unsupported compression method 99". One of the methods so named Info-ZIP
+// reads and this command does not: implode.
 //
 // A member's name ends at its first NUL byte, as it does to Info-ZIP, in
 // what is listed, tested, matched and created alike. An entry is a
@@ -221,6 +221,14 @@
 // refuse some damaged streams that Info-ZIP's inflates to their end and
 // reports for their CRC, a match that reaches back before the first byte for
 // one. The status is 2 from both, and the line is another.
+//
+// Shrunk data has no end of its own, and is read to the last of its bytes
+// whatever length the member's headers give it: what is wrong with it shows
+// in the CRC, as it does to Info-ZIP. It is refused, in Info-ZIP's "invalid
+// compressed data to unshrink" where deflated data has the words above,
+// when its codes widen past 13 bits, give a string of more than 8192 bytes,
+// or make more strings than there are codes. A member that is extracted is
+// named on a line that begins "unshrinking:".
 //
 // An entry is created under its name without the bytes Info-ZIP leaves out
 // of one: those under a space, 127 and 255, which are out before the name's

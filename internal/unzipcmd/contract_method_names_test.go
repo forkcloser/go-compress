@@ -57,7 +57,7 @@ func TestContractAMethodIsSkippedByItsName(t *testing.T) {
 func TestContractAMethodInfoZIPReadsIsSkippedByItsName(t *testing.T) {
 	t.Parallel()
 
-	for method, name := range map[uint16]string{1: "shrink", 6: "implode"} {
+	for method, name := range map[uint16]string{6: "implode"} {
 		archive, dir := misplaced(t, "", placed{name: "m", data: "mmmm\n", method: method})
 		line := "   skipping: m                       `" + name + "' method not supported\n"
 
