@@ -82,7 +82,8 @@ func echoing(place, width int) func([]byte) []byte {
 // directory ends. A zip64 end record that agrees with the end record is the
 // archive's, and the bytes before it are before the end: when every field
 // of the end record is whole, and when one is all ones that is so in the
-// zip64 record too, which the end record then leaves nothing to.
+// zip64 record too, which the end record then leaves nothing to: its disk
+// among them, which the locator gives.
 func unended() []displaced {
 	unsized := counted(extraBytes, "4 extra bytes") + counted(tooLong, "-4")
 
@@ -103,6 +104,10 @@ func unended() []displaced {
 		{"wholegapunsized", then(oneField(10, 0), gapped(false)), unsized, unzipcmd.ExitError, true},
 		{"samestart", then(then(oneField(6, 2), echoing(20, 4)), gapped(true)), "", unzipcmd.ExitWarning, true},
 		{"samehere", then(then(oneField(8, 2), echoing(24, 8)), gapped(true)), "", unzipcmd.ExitWarning, true},
+		{
+			"samedisk", then(then(oneField(4, 2), counting(math.MaxUint16, math.MaxUint16, 1)), gapped(true)),
+			manyParts, unzipcmd.ExitWarning, true,
+		},
 	}
 }
 

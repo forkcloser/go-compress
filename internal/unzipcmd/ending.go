@@ -137,9 +137,11 @@ func recorded(file io.ReaderAt, record []byte, place int64) (ending, error) {
 	return end.wide(file, record)
 }
 
-// wide is the ending the zip64 end record gives, when a locator of one disk
-// stands before a plain end record of that disk, or of a disk of all ones,
-// which is Info-ZIP's test of the two: the record is then where the locator
+// wide is the ending the zip64 end record gives, when a locator stands
+// before a plain end record of the last of the disks it counts, or of a
+// disk of all ones, which is Info-ZIP's test of the two, and not that of
+// archive/zip, which follows a locator of one disk alone: the record is
+// then where the locator
 // says or, when it is not, right before the locator, where it stands in an
 // archive that follows other bytes, which is Info-ZIP's guess; a locator
 // that leads past itself, or to no record at either place, leaves the file
@@ -162,16 +164,19 @@ func (e ending) wide(file io.ReaderAt, plain []byte) (ending, error) {
 		return ending{}, errNoEnd
 	}
 
-	if string(locator[:4]) != locatorSignature || binary.LittleEndian.Uint32(locator[4:]) != 0 ||
-		binary.LittleEndian.Uint32(locator[16:]) != 1 {
+	if string(locator[:4]) != locatorSignature {
 		return e, nil
 	}
 
 	// Before the record is looked for: a locator that leads nowhere is
-	// nothing to an end record of another disk than its own.
-	if disk := binary.LittleEndian.Uint16(plain[4:]); disk != 0 && disk != math.MaxUint16 {
+	// nothing to an end record of another disk than its last. It counts
+	// its disks from one, and none is no disk the end record can be of.
+	disk, disks := binary.LittleEndian.Uint16(plain[4:]), binary.LittleEndian.Uint32(locator[16:])
+	if disk != math.MaxUint16 && uint32(disk) != disks-1 {
 		return e, nil
 	}
+
+	recordDisk := binary.LittleEndian.Uint32(locator[4:])
 
 	said := binary.LittleEndian.Uint64(locator[8:])
 	if said > math.MaxInt64 {
@@ -185,7 +190,7 @@ func (e ending) wide(file io.ReaderAt, plain []byte) (ending, error) {
 
 	e.elsewhere = place != int64(said)
 
-	if !agrees(plain, record) {
+	if !agrees(plain, record, recordDisk) {
 		return e, nil
 	}
 
@@ -194,10 +199,16 @@ func (e ending) wide(file io.ReaderAt, plain []byte) (ending, error) {
 		return ending{}, errNoEnd
 	}
 
+	// The disk the locator puts the record on is the end record's own when
+	// that one is all ones: once the record is the archive's, not before.
+	if disk == math.MaxUint16 {
+		e.parted = recordDisk != 0
+	}
+
 	return ending{
 		at: place, size: int64(size), offset: int64(offset),
 		count: binary.LittleEndian.Uint64(record[32:]), zip64: true, elsewhere: e.elsewhere,
-		needed: leaves(plain, record),
+		needed: leaves(plain, record, recordDisk), parted: e.parted,
 	}, nil
 }
 
@@ -229,12 +240,12 @@ func record64(file io.ReaderAt, said, locator int64) ([]byte, int64, bool) {
 	return nil, 0, false
 }
 
-// agrees reports whether a zip64 end record is on the disk its locator
-// gives and gives what a plain end record gives, in each field of the
+// agrees reports whether a zip64 end record is on that disk, the one its
+// locator gives, and gives what a plain end record gives, in each field of the
 // plain one that is not all ones: the disk of the directory, the count on
 // the disk, the count, the length and the offset. That is Info-ZIP's test
 // for a zip64 record that is the archive's.
-func agrees(plain, record []byte) bool {
+func agrees(plain, record []byte, disk uint32) bool {
 	short := func(field []byte, wide uint64) bool {
 		given := binary.LittleEndian.Uint16(field)
 
@@ -246,7 +257,7 @@ func agrees(plain, record []byte) bool {
 		return given == math.MaxUint32 || uint64(given) == wide
 	}
 
-	return binary.LittleEndian.Uint32(record[16:]) == 0 &&
+	return binary.LittleEndian.Uint32(record[16:]) == disk &&
 		short(plain[6:], uint64(binary.LittleEndian.Uint32(record[20:]))) &&
 		short(plain[8:], binary.LittleEndian.Uint64(record[24:])) &&
 		short(plain[10:], binary.LittleEndian.Uint64(record[32:])) &&
@@ -255,10 +266,10 @@ func agrees(plain, record []byte) bool {
 }
 
 // leaves reports whether a plain end record leaves a field to the zip64
-// end record: all ones in it, and not in the zip64 record, whose disk the
-// locator gives. That is Info-ZIP's test for an archive that cannot do
+// end record: all ones in it, and not in the zip64 record, whose disk is
+// that one, as the locator gives it. That is Info-ZIP's test for an archive that cannot do
 // without its zip64 record.
-func leaves(plain, record []byte) bool {
+func leaves(plain, record []byte, disk uint32) bool {
 	short := func(field []byte, wide uint64) bool {
 		return binary.LittleEndian.Uint16(field) == math.MaxUint16 && wide != math.MaxUint16
 	}
@@ -266,7 +277,7 @@ func leaves(plain, record []byte) bool {
 		return binary.LittleEndian.Uint32(field) == math.MaxUint32 && wide != math.MaxUint32
 	}
 
-	return short(plain[4:], 0) || short(plain[6:], uint64(binary.LittleEndian.Uint32(record[20:]))) ||
+	return short(plain[4:], uint64(disk)) || short(plain[6:], uint64(binary.LittleEndian.Uint32(record[20:]))) ||
 		short(plain[8:], binary.LittleEndian.Uint64(record[24:])) ||
 		short(plain[10:], binary.LittleEndian.Uint64(record[32:])) ||
 		long(plain[12:], binary.LittleEndian.Uint64(record[40:])) ||
