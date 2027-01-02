@@ -50,27 +50,3 @@ func TestContractAMethodIsSkippedByItsName(t *testing.T) {
 		}
 	}
 }
-
-// TestContractAMethodInfoZIPReadsIsSkippedByItsName: the methods Info-ZIP
-// has a decompressor for, and this command none, are skipped by the names
-// Info-ZIP has for them.
-func TestContractAMethodInfoZIPReadsIsSkippedByItsName(t *testing.T) {
-	t.Parallel()
-
-	for method, name := range map[uint16]string{6: "implode"} {
-		archive, dir := misplaced(t, "", placed{name: "m", data: "mmmm\n", method: method})
-		line := "   skipping: m                       `" + name + "' method not supported\n"
-
-		status, stdout, _ := run(t, "-t", archive)
-		if want := "Archive:  " + archive + "\n" + line + "Caution:  zero files tested in " + archive + ".\n" +
-			"1 file skipped because of unsupported compression or encoding.\n"; status != unzipcmd.ExitUnsupported ||
-			stdout != want {
-			t.Errorf("method %d, -t: exit %d\nstdout %q", method, status, stdout)
-		}
-
-		status, _, stderr := run(t, "-o", archive, "-d", filepath.Join(dir, "out"))
-		if status != unzipcmd.ExitUnsupported || stderr != line {
-			t.Errorf("method %d, -o: exit %d\nstderr %q", method, status, stderr)
-		}
-	}
-}

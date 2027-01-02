@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/forkcloser/go-compress/internal/deflate64"
+	"github.com/forkcloser/go-compress/internal/implode"
 	"github.com/forkcloser/go-compress/internal/shrink"
 )
 
@@ -89,6 +90,9 @@ var errInflate = errors.New("invalid compressed data to inflate")
 // errUnshrink is the same of shrunk data, in Info-ZIP's words for that.
 var errUnshrink error = otherwise("invalid compressed data to unshrink")
 
+// errExplode is the same of imploded data.
+var errExplode error = otherwise("invalid compressed data to explode")
+
 // otherwise is an errInflate in the words of another method.
 type otherwise string
 
@@ -108,16 +112,71 @@ const (
 	uninflatedQuietly = "  error:  %v %s\n"
 )
 
+// misfit is imploded data that gave the member's bytes from another number
+// of its own than the member holds. To Info-ZIP fewer is a warning, after
+// which the CRC says what it says of any data: sum is that. More is an
+// error, after which it says nothing.
+type misfit struct {
+	used, plain, packed uint64
+	sum                 error
+}
+
+func (m *misfit) Error() string {
+	return fmt.Sprintf("%d bytes required to uncompress to %d bytes; supposed to require %d bytes",
+		m.used, m.plain, m.packed)
+}
+
+// misfitted is Info-ZIP's two lines for such data: what begins them, the
+// kind, the three numbers with the margin of the second line between them,
+// and what ends them.
+const misfitted = "%s  %s:  %d bytes required to uncompress to %d bytes;\n    %s      supposed to require %d bytes%s\n"
+
+// status is what such data makes of a run: a warning, or an error.
+func (m *misfit) status() int {
+	if m.used > m.packed {
+		return ExitError
+	}
+
+	return ExitWarning
+}
+
+// said is Info-ZIP's two lines for such data: after the line that names
+// its member, which they end, or, quietly, where none named it, with the
+// name at their end.
+func (m *misfit) said(quietly bool, name string) string {
+	kind, margin := "warning", "  "
+	if m.used > m.packed {
+		kind, margin = "error", ""
+	}
+
+	before, after := "\n", "."
+	if quietly {
+		before, after = "", " ["+name+"]"
+	}
+
+	return fmt.Sprintf(misfitted, before, kind, m.used, m.plain, margin, m.packed, after)
+}
+
+// kept reports whether an error of a member's data leaves what was written
+// of it, as Info-ZIP leaves it: one of the data itself, not of reading or
+// writing it.
+func kept(err error) bool {
+	_, fit := errors.AsType[*misfit](err)
+
+	return fit || errors.Is(err, errCRC) || errors.Is(err, errInflate)
+}
+
 // window is how much of a member's data Info-ZIP holds before it writes
 // it.
 const window = 1 << 16
 
 // localHeader is what a member's local header says of it: its name, its
-// method, the CRC of its data, how many bytes of the archive hold that
-// data and how many it is once read, and where it begins; and whether its
-// zip64 field ends before a length the header leaves to it.
+// flags, its method, the CRC of its data, how many bytes of the archive hold
+// that data and how many it is once read, and where it begins; and whether
+// its zip64 field ends before a length the header leaves to it.
 type localHeader struct {
 	name   string
+	flags  uint16
 	method uint16
 	crc    uint32
 	packed uint64
@@ -147,6 +206,7 @@ func (a *archive) local(member *zip.File) (localHeader, error) {
 	name := int(binary.LittleEndian.Uint16(fixed[26:]))
 	read := localHeader{
 		name:   string(rest[:name]),
+		flags:  binary.LittleEndian.Uint16(fixed[6:]),
 		method: binary.LittleEndian.Uint16(fixed[8:]),
 		crc:    binary.LittleEndian.Uint32(fixed[14:]),
 		packed: uint64(binary.LittleEndian.Uint32(fixed[18:])),
@@ -154,7 +214,7 @@ func (a *archive) local(member *zip.File) (localHeader, error) {
 		data:   place + localLength + int64(len(rest)),
 	}
 
-	if binary.LittleEndian.Uint16(fixed[6:])&descriptorFlag != 0 {
+	if read.flags&descriptorFlag != 0 {
 		read.crc, read.packed, read.plain = member.CRC32, member.CompressedSize64, member.UncompressedSize64
 
 		return read, nil
@@ -449,16 +509,22 @@ func sized(member *zip.File, read localHeader, out io.Writer) int {
 	return ExitWarning
 }
 
-// The methods archive/zip has no name for: a member that is shrunk, and one
-// written by Deflate64.
+// The methods archive/zip has no name for: a member that is shrunk, one
+// that is imploded, and one written by Deflate64.
 const (
 	shrunk   uint16 = 1
+	imploded uint16 = 6
 	enhanced uint16 = 9
 )
 
 // supported is whether there is a decompressor for a method.
 func supported(method uint16) bool {
-	return method == zip.Store || method == shrunk || method == zip.Deflate || method == enhanced
+	switch method {
+	case zip.Store, shrunk, imploded, zip.Deflate, enhanced:
+		return true
+	}
+
+	return false
 }
 
 // aside is why Info-ZIP sets a member aside by its central header alone,
@@ -499,16 +565,18 @@ type inflater interface {
 // and over the bytes that header gives, as Info-ZIP reads it, whatever the
 // central directory says of them. Its end is an error when the data is not
 // what the CRC says: errCRC with the two values, as Info-ZIP writes them.
-// Data that stops inflating is errInflate, and shrunk data that is none
-// errUnshrink. Its plain length is the one that
-// header gives it, which the data may not have, or what it holds when it is
-// stored.
+// Data that stops inflating is errInflate, shrunk data that is none
+// errUnshrink, and imploded data that is none errExplode; imploded data
+// that needed another number of bytes than the header gives it ends as a
+// misfit. Its plain length is the one that header gives it, which the data
+// may not have, or what it holds when it is stored.
 type stream struct {
 	data   io.Reader
 	method uint16
 	sum    hash.Hash32
 	want   uint32
 	plain  uint64
+	packed uint64
 }
 
 func (s *stream) Read(buf []byte) (int, error) {
@@ -519,12 +587,13 @@ func (s *stream) Read(buf []byte) (int, error) {
 	held, err := s.data.Read(buf)
 	_, _ = s.sum.Write(buf[:held]) // a hash never fails to write
 
-	if errors.Is(err, io.EOF) && s.sum.Sum32() != s.want {
-		return held, fmt.Errorf("%w %08x  (should be %08x)", errCRC, s.sum.Sum32(), s.want)
-	}
-
-	if errors.Is(err, shrink.ErrCorrupt) {
+	switch {
+	case errors.Is(err, io.EOF):
+		return held, s.ended()
+	case errors.Is(err, shrink.ErrCorrupt):
 		return held, errUnshrink
+	case errors.Is(err, implode.ErrCorrupt):
+		return held, errExplode
 	}
 
 	// An error of the archive's own file is neither: it stays what it is.
@@ -534,6 +603,30 @@ func (s *stream) Read(buf []byte) (int, error) {
 	}
 
 	return held, err //nolint:wrapcheck // an io.Reader gives the error of what it reads
+}
+
+// ended is what a stream ends with once its data is read: io.EOF when
+// nothing is wrong with it.
+func (s *stream) ended() error {
+	var damage error
+	if s.sum.Sum32() != s.want {
+		damage = fmt.Errorf("%w %08x  (should be %08x)", errCRC, s.sum.Sum32(), s.want)
+	}
+
+	if exploded, ok := s.data.(*implode.Reader); ok && exploded.Used() != s.packed {
+		fit := &misfit{used: exploded.Used(), plain: s.plain, packed: s.packed}
+		if fit.status() == ExitWarning {
+			fit.sum = damage
+		}
+
+		return fit
+	}
+
+	if damage != nil {
+		return damage
+	}
+
+	return io.EOF
 }
 
 // content opens a member's data. A member set aside by its central header
@@ -558,7 +651,9 @@ func (a *archive) content(member *zip.File) (*stream, error) {
 		return nil, fmt.Errorf("cannot open entry: %w", err)
 	}
 
-	data := &stream{method: read.method, sum: crc32.NewIEEE(), want: read.crc, plain: read.plain}
+	data := &stream{
+		method: read.method, sum: crc32.NewIEEE(), want: read.crc, plain: read.plain, packed: read.packed,
+	}
 	packed := io.NewSectionReader(a.file, read.data, int64(min(read.packed, math.MaxInt64)))
 
 	// Any other method is the error of the first read.
@@ -568,6 +663,8 @@ func (a *archive) content(member *zip.File) (*stream, error) {
 		data.data, data.plain = packed, read.packed
 	case shrunk:
 		data.data = shrink.NewReader(packed)
+	case imploded:
+		data.data = implode.NewReader(packed, read.flags, read.plain)
 	case zip.Deflate:
 		data.data = a.inflate(packed)
 	case enhanced:
