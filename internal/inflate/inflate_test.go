@@ -486,11 +486,6 @@ func broken() map[string][]byte {
 				stream.Bits(1, 3)
 			}
 		}),
-		"the length before, with none before": lengths(func(stream *inflatetest.Stream) {
-			alphabet(stream, 0, 16, 17, 18)
-			stream.Code(1, 2)
-			stream.Bits(0, 2)
-		}),
 		// But for the eleven lengths of none where one is left, a block that
 		// ends at once.
 		"a run past the last length": lengths(func(stream *inflatetest.Stream) {
@@ -586,6 +581,44 @@ func TestBlocksBeyondTheFormat(t *testing.T) {
 		for which, format := range formats() {
 			if got := string(inflated(t, block.stream, format.format)); got != block.reads {
 				t.Errorf("%s, as %s: read as %q, not %q", name, which, got, block.reads)
+			}
+		}
+	}
+}
+
+// TestARunOfTheLengthBeforeTheFirst: code lengths that begin with runs of
+// the length before, where none is, begin with as many lengths of no code,
+// in each block that begins so whatever the last length of the block
+// before: the stream is read, as Info-ZIP reads it, in both formats.
+func TestARunOfTheLengthBeforeTheFirst(t *testing.T) {
+	t.Parallel()
+
+	// No byte below a space, the 32 first literals.
+	data := []byte(strings.Repeat("a run of the length before the first one; ", 30))
+
+	for which, format := range formats() {
+		tokens := inflatetest.Tokens(data, format.longest, format.farthest)
+		//nolint:nilaway // no tokens at all are halved as any are
+		half, rest := tokens[:len(tokens)/2], tokens[len(tokens)/2:]
+
+		for _, lead := range []int{3, 4, 5, 6, 11, ' '} {
+			one := inflatetest.Stream{Format: format.format, Lead: lead}
+			one.Dynamic(tokens, true)
+
+			two := inflatetest.Stream{Format: format.format, Lead: lead}
+			two.Dynamic(half, false)
+			two.Dynamic(rest, true)
+
+			for blocks, stream := range map[string][]byte{"one block": one.Bytes(), "two blocks": two.Bytes()} {
+				if got := inflated(t, stream, format.format); !bytes.Equal(got, data) {
+					t.Errorf(
+						"%s, %s, %d first lengths in runs: %d bytes read, not those written",
+						which,
+						blocks,
+						lead,
+						len(got),
+					)
+				}
 			}
 		}
 	}

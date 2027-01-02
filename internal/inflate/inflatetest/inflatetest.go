@@ -81,6 +81,12 @@ type Stream struct {
 	// within what it has.
 	Format inflate.Format
 
+	// Lead is how many of the first code lengths of each dynamic block
+	// written from now on, which are to be those of no code, are written
+	// as runs of the length before, where none is: none, or three at
+	// least. No writer of the format writes such a block.
+	Lead int
+
 	out  []byte
 	bits uint64
 	held uint
@@ -201,48 +207,26 @@ func (s *Stream) Dynamic(tokens []Token, last bool) {
 	s.tokens(tokens, sizes, backs)
 }
 
+// run is a code of the first alphabet: a length, or a run with what its
+// bits hold, how many more it is than the shortest run of its kind.
+type run struct{ symbol, more int }
+
+// The codes of the first alphabet that are a run: of the length before,
+// of no length, and of no length eleven times at least.
+const (
+	again = 16 + iota
+	zeros
+	zerosFar
+)
+
 // Lengths adds the code lengths a dynamic block carries, for its two
 // alphabets, after their counts: as runs where a length repeats.
 //
-//nolint:mnd // the format's own numbers: how long a run is, and what the counts leave out
+//nolint:mnd // the format's own numbers: what the counts leave out, and the widths of what is written
 func (s *Stream) Lengths(sizes, backs []int) {
-	const (
-		again    = 16
-		zeros    = 17
-		zerosFar = 18
-		limit    = 7
-	)
+	const limit = 7
 
-	type run struct{ symbol, more int }
-
-	var runs []run
-
-	all := slices.Concat(sizes, backs)
-	for place := 0; place < len(all); {
-		same := 1
-		for place+same < len(all) && all[place+same] == all[place] {
-			same++
-		}
-
-		switch {
-		case all[place] == 0 && same >= 11:
-			same = min(same, 138)
-			runs = append(runs, run{zerosFar, same - 11})
-		case all[place] == 0 && same >= 3:
-			runs = append(runs, run{zeros, same - 3})
-		case same >= 4:
-			// The length, then how many more of it.
-			same = min(same-1, 6)
-			runs = append(runs, run{all[place], 0}, run{again, same - 3})
-			same++
-		default:
-			same = 1
-
-			runs = append(runs, run{all[place], 0})
-		}
-
-		place += same
-	}
+	runs := s.runs(slices.Concat(sizes, backs))
 
 	used := make([]int, 19)
 	for _, each := range runs {
@@ -274,6 +258,53 @@ func (s *Stream) Lengths(sizes, backs []int) {
 			s.Bits(uint64(each.more), 7) // #nosec G115 -- 0 to 127
 		}
 	}
+}
+
+// runs are code lengths as they are written, as runs where a length
+// repeats, after the runs Lead asks for.
+//
+//nolint:mnd // the format's own numbers: how long a run of each kind is
+func (s *Stream) runs(all []int) []run {
+	var runs []run
+
+	// Runs of three, and a last one of what is left.
+	for left := s.Lead; left != 0; {
+		same := left
+		if left >= 6 {
+			same = 3
+		}
+
+		runs = append(runs, run{again, same - 3})
+		left -= same
+	}
+
+	for place := s.Lead; place < len(all); {
+		same := 1
+		for place+same < len(all) && all[place+same] == all[place] {
+			same++
+		}
+
+		switch {
+		case all[place] == 0 && same >= 11:
+			same = min(same, 138)
+			runs = append(runs, run{zerosFar, same - 11})
+		case all[place] == 0 && same >= 3:
+			runs = append(runs, run{zeros, same - 3})
+		case same >= 4:
+			// The length, then how many more of it.
+			same = min(same-1, 6)
+			runs = append(runs, run{all[place], 0}, run{again, same - 3})
+			same++
+		default:
+			same = 1
+
+			runs = append(runs, run{all[place], 0})
+		}
+
+		place += same
+	}
+
+	return runs
 }
 
 // tokens adds tokens and the end of their block, in the codes of those
