@@ -268,11 +268,17 @@ func (e ending) empty() bool {
 // located is where a central directory is: its place in the file, and how
 // far that is from the offset the end record gives, which every offset in
 // the archive is then moved by. One that is not found is lost, and one whose
-// place would be before the start of the file is sought before it.
+// place would be before the start of the file is sought before it. One that
+// is lost is past the file when Info-ZIP, which reads a block of the file
+// where it seeks, has nothing to read at the offset as written.
 type located struct {
-	at, shift    int64
-	lost, before bool
+	at, shift          int64
+	lost, before, past bool
 }
+
+// sought is the length of the blocks of a file Info-ZIP reads: a place it
+// seeks is read with the block that holds it.
+const sought = 8192
 
 // directory is where the central directory of the archive is. Info-ZIP
 // looks for a header's signature at the offset the end record gives, moved
@@ -297,7 +303,9 @@ func (e ending) directory(file io.ReaderAt) located {
 		return located{at: e.offset}
 	}
 
-	return located{lost: true}
+	_, err := file.ReadAt(make([]byte, 1), e.offset-e.offset%sought)
+
+	return located{lost: true, past: err != nil}
 }
 
 // report is what Info-ZIP adds to a line that says the archive is damaged.
@@ -311,7 +319,8 @@ const report = "  (please check that you have transferred or created the zipfile
 // for, an error again when the directory is at the offset as written and
 // not moved by the difference; and the status of an archive whose format
 // is wrong when the directory is not found, or is sought before the start
-// of the file.
+// of the file, but that of a file that ended too soon when it is not found
+// and its offset is past the file.
 func (e ending) misplaced(out io.Writer, name string, found located) int {
 	extra := e.at - e.offset - e.size
 	status := ExitOK
@@ -344,6 +353,10 @@ func (e ending) misplaced(out io.Writer, name string, found located) int {
 		return ExitFormat
 	case found.lost:
 		fmt.Fprintf(out, "error [%s]:  start of central directory not found;\n  zipfile corrupt.\n%s", name, report)
+
+		if found.past {
+			return ExitEnd
+		}
 
 		return ExitFormat
 	case extra != 0 && found.shift == 0:

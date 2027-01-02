@@ -324,6 +324,80 @@ func TestContractDamagedDirectory(t *testing.T) {
 	}
 }
 
+// astray is the archive whose end record gives its directory three bytes
+// more than its length, and an offset: the directory is at neither place it
+// is then looked for.
+func astray(offset uint32) func([]byte) []byte {
+	return func(sound []byte) []byte {
+		changed := field(lengthField, 3)(sound)
+
+		binary.LittleEndian.PutUint32(changed[endOf(changed)+offsetField:], offset)
+
+		return changed
+	}
+}
+
+// TestContractDirectoryNotFoundPastTheEndOfTheFile: a directory that is not
+// found ends the run with status 51, and not 3, when Info-ZIP has nothing
+// to read at the offset as written: it reads the file by blocks of 8192
+// bytes, and the block that holds the offset begins at or after the end of
+// the file. The words are the same, and Info-ZIP's status, standard output
+// and standard error are those.
+func TestContractDirectoryNotFoundPastTheEndOfTheFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	sound, _ := trio(t, dir)
+	content := []byte(readFile(t, sound))
+	end := endOf(content)
+	padded := after(string(make([]byte, 9000)))
+	out := filepath.Join(dir, "out")
+
+	// What the end record gives the directory, and the bytes that are then
+	// missing before an end record at some place, for a directory at another.
+	length := end - int(binary.LittleEndian.Uint32(content[end+offsetField:])) + 3
+	short := func(end, offset int) string { return counted(missing, strconv.Itoa(offset+length-end)) }
+	spare := counted(extraBytes, strconv.Itoa(end+9000-9100-length)+" extra bytes")
+
+	for _, tc := range []damaged{
+		{"inblock", astray(8191), 0, short(end, 8191) + noStart, false, unzipcmd.ExitFormat},
+		{"nextblock", astray(8192), 0, short(end, 8192) + noStart, false, unzipcmd.ExitEnd},
+		{"far", astray(100000), 0, short(end, 100000) + noStart, false, unzipcmd.ExitEnd},
+		{"paddedin", then(padded, astray(9100)), 0, spare + noStart, false, unzipcmd.ExitFormat},
+		{
+			"paddednext", then(padded, astray(16384)), 0,
+			short(end+9000, 16384) + noStart, false, unzipcmd.ExitEnd,
+		},
+	} {
+		archive := filepath.Join(dir, tc.name+".zip")
+		if err := os.WriteFile(archive, tc.change(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		for _, flag := range []string{"-l", "-t"} {
+			wantStdout, wantStderr := tc.expected(t, flag, sound, archive)
+
+			status, stdout, stderr := run(t, flag, archive)
+			if status != tc.status || stdout != wantStdout || stderr != wantStderr {
+				t.Errorf("%s: unzip %s: exit %d\nstdout %q\nstderr %q\nwant\nstdout %q\nstderr %q",
+					tc.name, flag, status, stdout, stderr, wantStdout, wantStderr)
+			}
+		}
+
+		for _, args := range [][]string{
+			{"-l", archive}, {"-ql", archive}, {"-t", archive}, {"-p", archive}, {"-o", archive, "-d", out},
+		} {
+			wantStatus, wantStdout, wantStderr := theirs(t, args...)
+
+			status, stdout, stderr := run(t, args...)
+			if status != wantStatus || stdout != wantStdout || stderr != wantStderr {
+				t.Errorf("%s: unzip %v: exit %d\nstdout %q\nstderr %q\nInfo-ZIP: exit %d\nstdout %q\nstderr %q",
+					tc.name, args, status, stdout, stderr, wantStatus, wantStdout, wantStderr)
+			}
+		}
+	}
+}
+
 // TestContractDamagedDirectoryAndMembersNamed: the header that does not
 // read is numbered as it stands in the directory, whichever members were
 // asked for, where Info-ZIP counts only those it works on when it tests or
