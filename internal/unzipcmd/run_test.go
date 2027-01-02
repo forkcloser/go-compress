@@ -44,6 +44,7 @@ func mustRun(t *testing.T, args ...string) string {
 type member struct {
 	name    string
 	data    string
+	comment string
 	link    string
 	mode    fs.FileMode
 	when    time.Time
@@ -66,7 +67,7 @@ func build(t *testing.T, path string, members ...member) string {
 	writer := zip.NewWriter(&buf)
 
 	for _, m := range members {
-		header := &zip.FileHeader{Name: m.name, Method: zip.Deflate}
+		header := &zip.FileHeader{Name: m.name, Comment: m.comment, Method: zip.Deflate}
 
 		mode := m.mode
 		if mode == 0 {

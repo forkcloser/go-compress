@@ -152,13 +152,13 @@ func members(opts *options, name string, found *archive, stdout, stderr io.Write
 	case opts.list && stopped.status != ExitOK:
 		// A listing ends where its directory does: no totals, and the
 		// status of what stopped it, whatever the patterns left.
-		found.list(files, stdout, stderr, opts.quieter, false)
+		found.list(opts, files, stdout, stderr, false)
 		stopped.say(stderr)
 
 		return stopped.status
 	case opts.list:
 		// A listing says nothing of a pattern.
-		return stopped.noted(stderr, "", worse(found.list(files, stdout, stderr, opts.quieter, true), left))
+		return stopped.noted(stderr, "", worse(found.list(opts, files, stdout, stderr, true), left))
 	default:
 		return stopped.noted(stderr, report, cautions(stderr, missed,
 			worse(worse(extract(opts, files, found, stdout, stderr), left), stopped.status)))
